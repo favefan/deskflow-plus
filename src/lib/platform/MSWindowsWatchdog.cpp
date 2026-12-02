@@ -25,21 +25,21 @@
 #include <shlobj.h>
 #include <tchar.h>
 
+#include <QCoreApplication>
+#include <QDir>
 #include <QStringDecoder>
 
 //
 // Free functions
 //
 
-HANDLE openProcessForKill(const PROCESSENTRY32 &entry)
+HANDLE openProcessForKill(const PROCESSENTRY32 &entry, const QString &installedCorePath)
 {
   // pid 0 is 'system idle process'
   if (entry.th32ProcessID == 0)
     return nullptr;
 
-  if (_wcsicmp(entry.szExeFile, L"deskflow-client.exe") != 0 && //
-      _wcsicmp(entry.szExeFile, L"deskflow-server.exe") != 0 && //
-      _wcsicmp(entry.szExeFile, L"deskflow-core.exe") != 0) {
+  if (_wcsicmp(entry.szExeFile, L"deskflow-core.exe") != 0 || entry.th32ProcessID == GetCurrentProcessId()) {
     return nullptr;
   }
 
@@ -53,8 +53,12 @@ HANDLE openProcessForKill(const PROCESSENTRY32 &entry)
     return nullptr;
   }
 
-  // only shut down if not current process (daemon is now the same unified binary).
-  if (entry.th32ProcessID == GetCurrentProcessId()) {
+  // Other editions and portable copies may use the same executable name.
+  std::wstring imagePath(32768, L'\0');
+  DWORD length = static_cast<DWORD>(imagePath.size());
+  if (!QueryFullProcessImageNameW(handle, 0, imagePath.data(), &length) ||
+      QDir::fromNativeSeparators(QString::fromWCharArray(imagePath.data(), length))
+              .compare(installedCorePath, Qt::CaseInsensitive) != 0) {
     CloseHandle(handle);
     return nullptr;
   }
@@ -383,6 +387,8 @@ void MSWindowsWatchdog::shutdownExistingProcesses()
 {
   LOG_DEBUG("shutting down any existing processes");
 
+  const auto installedCorePath = QCoreApplication::applicationDirPath() + QStringLiteral("/%1.exe").arg(kCoreBinName);
+
   const auto kAllProcesses = 0;
 
   // first we need to take a snapshot of the running processes
@@ -403,10 +409,9 @@ void MSWindowsWatchdog::shutdownExistingProcesses()
     throw std::runtime_error(windowsErrorToString(GetLastError()));
   }
 
-  // now just iterate until we can find winlogon.exe pid
   while (gotEntry) {
 
-    if (HANDLE handle = openProcessForKill(entry); handle != nullptr) {
+    if (HANDLE handle = openProcessForKill(entry, installedCorePath); handle != nullptr) {
       LOG_DEBUG("shutting down process, name=%s, pid=%d", entry.szExeFile, entry.th32ProcessID);
       deskflow::platform::MSWindowsProcess::shutdown(handle, entry.th32ProcessID);
       CloseHandle(handle);
