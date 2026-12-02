@@ -496,6 +496,12 @@ void Settings::setValue(const QString &key, const QVariant &value)
 
 QVariant Settings::value(const QString &key)
 {
+#ifdef Q_OS_WIN
+  // The portable package has no daemon, including when its settings came from an installed copy.
+  if (key == Core::ProcessMode && isPortableMode()) {
+    return ProcessMode::Desktop;
+  }
+#endif
   const bool useState = Settings::m_stateKeys.contains(key) && !instance()->isPortableMode();
   auto settings = useState ? instance()->m_stateSettings : instance()->m_settings;
   return settings->value(key, defaultValue(key));
