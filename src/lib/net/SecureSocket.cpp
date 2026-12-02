@@ -118,9 +118,8 @@ void SecureSocket::secureAccept()
 TCPSocket::JobResult SecureSocket::doRead()
 {
   using enum JobResult;
-  static uint8_t buffer[4096];
-  static const auto bufferSize = std::size(buffer);
-  memset(buffer, 0, bufferSize);
+  uint8_t buffer[4096];
+  constexpr auto bufferSize = std::size(buffer);
   int bytesRead = 0;
   int status = 0;
 
@@ -142,7 +141,9 @@ TCPSocket::JobResult SecureSocket::doRead()
     do {
       m_inputBuffer.write(buffer, bytesRead);
 
-      if (m_inputBuffer.getSize() > s_maxInputBufferSize) {
+      // Winsock re-arms FD_READ on recv(). Drain the current decrypted record
+      // so the next readable event can reach the underlying socket.
+      if (m_inputBuffer.getSize() > s_maxInputBufferSize && !hasPendingSecureData()) {
         break;
       }
 
@@ -246,6 +247,12 @@ int SecureSocket::secureRead(void *buffer, int size, int &read)
   // not have an error code from SSL_get_error(). If this happens, it is
   // itself an error. Let the parent handle the case
   return read;
+}
+
+bool SecureSocket::hasPendingSecureData()
+{
+  std::scoped_lock sslLock{ssl_mutex_};
+  return m_ssl && m_ssl->m_ssl && SSL_pending(m_ssl->m_ssl) > 0;
 }
 
 int SecureSocket::secureWrite(const void *buffer, int size, int &wrote)
