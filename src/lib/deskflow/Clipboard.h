@@ -42,6 +42,9 @@ public:
   */
   std::string marshall() const;
 
+  //! Encode a snapshot if it fits in maxBytes, or return an empty string.
+  std::string marshall(size_t maxBytes) const;
+
   //@}
 
   // IClipboard overrides

@@ -20,6 +20,7 @@ private Q_SLOTS:
   void htmlText();
   void dualText();
   void marshalText();
+  void marshalWithLimit();
   void unMarshalText();
   void unMarshalLongerText();
   void unMarshalTextAndHtml();

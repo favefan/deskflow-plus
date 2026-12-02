@@ -134,6 +134,22 @@ void ClipboardTests::marshalText()
   QCOMPARE(actual.substr(12), kTestString1);
 }
 
+void ClipboardTests::marshalWithLimit()
+{
+  Clipboard clipboard;
+  QVERIFY(clipboard.marshall(3).empty());
+  QCOMPARE(clipboard.marshall(4), std::string(4, '\0'));
+
+  QVERIFY(clipboard.open(0));
+  clipboard.add(IClipboard::Format::Text, kTestString1);
+  clipboard.add(IClipboard::Format::HTML, kTestString2);
+  clipboard.close();
+
+  const auto data = clipboard.marshall();
+  QVERIFY(clipboard.marshall(data.size() - 1).empty());
+  QCOMPARE(clipboard.marshall(data.size()), data);
+}
+
 void ClipboardTests::unMarshalText()
 {
   Clipboard clipboard;

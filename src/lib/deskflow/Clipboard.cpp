@@ -8,6 +8,8 @@
 #include "deskflow/Clipboard.h"
 #include "base/Log.h"
 
+#include <limits>
+
 //
 // Clipboard
 //
@@ -116,4 +118,43 @@ void Clipboard::unmarshall(const std::string &data, Time time)
 std::string Clipboard::marshall() const
 {
   return IClipboard::marshall(this);
+}
+
+std::string Clipboard::marshall(size_t maxBytes) const
+{
+  constexpr auto headerSize = sizeof(uint32_t);
+  constexpr auto formatHeaderSize = 2 * headerSize;
+  std::scoped_lock lock{m_mutex};
+
+  auto remaining = maxBytes;
+  if (remaining < headerSize) {
+    return {};
+  }
+  remaining -= headerSize;
+
+  uint32_t numFormats = 0;
+  for (size_t index = 0; index < static_cast<size_t>(Format::TotalFormats); ++index) {
+    if (!m_added[index]) {
+      continue;
+    }
+    const auto size = m_data[index].size();
+    if (remaining < formatHeaderSize || size > remaining - formatHeaderSize ||
+        size > std::numeric_limits<uint32_t>::max()) {
+      return {};
+    }
+    remaining -= formatHeaderSize + size;
+    ++numFormats;
+  }
+
+  std::string data;
+  data.reserve(maxBytes - remaining);
+  writeUInt32(&data, numFormats);
+  for (size_t index = 0; index < static_cast<size_t>(Format::TotalFormats); ++index) {
+    if (m_added[index]) {
+      writeUInt32(&data, getWireFormat(static_cast<Format>(index)));
+      writeUInt32(&data, static_cast<uint32_t>(m_data[index].size()));
+      data.append(m_data[index]);
+    }
+  }
+  return data;
 }
