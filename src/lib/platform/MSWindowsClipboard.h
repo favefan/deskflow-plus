@@ -72,7 +72,6 @@ private:
   mutable std::mutex m_mutex;
   mutable Time m_time;
   ConverterList m_converters;
-  static UINT s_ownershipFormat;
   IMSWindowsClipboardFacade *m_facade;
   bool m_deleteFacade;
 };

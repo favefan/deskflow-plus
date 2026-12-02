@@ -18,8 +18,6 @@
 // MSWindowsClipboard
 //
 
-UINT MSWindowsClipboard::s_ownershipFormat = 0;
-
 MSWindowsClipboard::MSWindowsClipboard(HWND window)
     : m_window(window),
       m_time(0),
@@ -207,20 +205,11 @@ void MSWindowsClipboard::clearConverters()
 
 bool MSWindowsClipboard::isOwnedByDeskflow()
 {
-  // create ownership format if we haven't yet
-  if (s_ownershipFormat == 0) {
-    s_ownershipFormat = RegisterClipboardFormat(TEXT("Deskflow Ownership"));
-  }
   return (IsClipboardFormatAvailable(getOwnershipFormat()) != 0);
 }
 
 UINT MSWindowsClipboard::getOwnershipFormat()
 {
-  // create ownership format if we haven't yet
-  if (s_ownershipFormat == 0) {
-    s_ownershipFormat = RegisterClipboardFormat(TEXT("Deskflow Ownership"));
-  }
-
-  // return the format
-  return s_ownershipFormat;
+  static const UINT ownershipFormat = RegisterClipboardFormatW(L"Deskflow Ownership");
+  return ownershipFormat;
 }
