@@ -9,7 +9,7 @@
 
 #include "base/Log.h"
 
-#include <assert.h>
+#include <cassert>
 #include <vector>
 
 //
@@ -44,7 +44,7 @@ void IClipboard::unmarshall(IClipboard *clipboard, const std::string_view &data,
         break;
       }
       // get the format id
-      auto format = static_cast<IClipboard::Format>(readUInt32(index));
+      const auto wireFormat = readUInt32(index);
       index += 4;
 
       // get the size of the format data
@@ -60,8 +60,10 @@ void IClipboard::unmarshall(IClipboard *clipboard, const std::string_view &data,
       // save the data if it's a known format.  if either the client
       // or server supports more clipboard formats than the other
       // then one of them will get a format >= TotalFormats here.
-      if (format < IClipboard::Format::TotalFormats) {
-        clipboard->add(format, std::string(index, size));
+      if (wireFormat == kFileListWireId) {
+        clipboard->add(Format::FileList, std::string(index, size));
+      } else if (wireFormat < static_cast<uint32_t>(Format::FileList)) {
+        clipboard->add(static_cast<Format>(wireFormat), std::string(index, size));
       }
       index += size;
     }
@@ -107,7 +109,7 @@ std::string IClipboard::marshall(const IClipboard *clipboard)
     writeUInt32(&data, numFormats);
     for (uint32_t format = 0; format != totalClipboardFormats; ++format) {
       if (clipboard->has(static_cast<IClipboard::Format>(format))) {
-        writeUInt32(&data, format);
+        writeUInt32(&data, getWireFormat(static_cast<Format>(format)));
         writeUInt32(&data, (uint32_t)formatData[format].size());
         data += formatData[format];
       }

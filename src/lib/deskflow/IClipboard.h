@@ -51,6 +51,7 @@ public:
     Text,        //!< Text format, UTF-8, newline is LF
     HTML,        //!< HTML format, HTML fragment, UTF-8, newline is LF
     Bitmap,      //!< Bitmap format, BMP 24/32bpp, BI_RGB
+    FileList,    //!< Metadata for files offered by another computer
     TotalFormats //!< The number of clipboard formats supported
   };
 
@@ -156,5 +157,12 @@ public:
 
 private:
   static uint32_t readUInt32(const char *);
+
+protected:
+  static constexpr uint32_t kFileListWireId = 0x4446464c; // DFFL
+  static constexpr uint32_t getWireFormat(Format format)
+  {
+    return format == Format::FileList ? kFileListWireId : static_cast<uint32_t>(format);
+  }
   static void writeUInt32(std::string *, uint32_t);
 };
