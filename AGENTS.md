@@ -1,11 +1,15 @@
-# Deskflow Plus 开发约定
+# Deskflow plus Development Guidelines
 
-## 仓库范围
+## Repository Scope
 
-- 本项目在 Deskflow 的 fork 分支中独立开发。可参考上游源码和修复，项目改动不合并回上游仓库。
-- 不得在本仓库或上游仓库创建或修改 Pull Request、Issue 或评论。
+- Develop this project independently in the Deskflow fork. Use upstream source code and fixes as references, and keep changes in this fork.
+- Do not create or modify pull requests, issues, or comments in this repository or the upstream repository.
 
-## 技术栈
+## Technology Stack
 
-- 沿用现有的 C++20、Qt 6 和 CMake，平台集成沿用各平台已有的原生接口和目录结构。
-- 构建和测试使用仓库现有流程，参见 [构建说明](docs/dev/build.md)。
+- Continue using C++20, Qt 6, and CMake. Follow the existing native APIs and directory layout for each platform.
+- Use the repository's existing build and test workflow. [Build instructions](docs/dev/build.md)
+
+## Release History
+
+- Add an English changelog entry whenever a Deskflow plus version number is finalized. Keep the newest version first. [CHANGE_LOGS.md](CHANGE_LOGS.md)
