@@ -179,6 +179,57 @@ p, li { white-space: pre-wrap; }
     </message>
 </context>
 <context>
+    <name>ClipboardTransferCard</name>
+    <message>
+        <source>Deskflow clipboard</source>
+        <translation>Deskflow 剪贴板</translation>
+    </message>
+    <message>
+        <source>Clipboard transfer progress</source>
+        <translation>剪贴板传输进度</translation>
+    </message>
+    <message>
+        <source>Clipboard content exceeds the %1 sharing limit.</source>
+        <translation>剪贴板内容超过 %1 的共享大小上限。</translation>
+    </message>
+    <message>
+        <source>Clipboard content exceeds the sharing limit.</source>
+        <translation>剪贴板内容超过共享大小上限。</translation>
+    </message>
+    <message>
+        <source>Could not synchronize the clipboard. Copy the content again to retry.</source>
+        <translation>剪贴板同步失败。请重新复制后再试。</translation>
+    </message>
+    <message>
+        <source>The connection closed before clipboard synchronization completed.</source>
+        <translation>连接已断开，剪贴板同步未完成。</translation>
+    </message>
+    <message>
+        <source>Clipboard data received.</source>
+        <translation>已接收剪贴板数据。</translation>
+    </message>
+    <message>
+        <source>Clipboard transfer cancelled.</source>
+        <translation>剪贴板传输已取消。</translation>
+    </message>
+    <message>
+        <source>Clipboard transfer interrupted.</source>
+        <translation>剪贴板传输已中断。</translation>
+    </message>
+    <message>
+        <source>Waiting for clipboard data...</source>
+        <translation>正在等待剪贴板数据…</translation>
+    </message>
+    <message>
+        <source>Synchronizing clipboard...</source>
+        <translation>正在同步剪贴板…</translation>
+    </message>
+    <message>
+        <source>Synchronizing clipboard (%1 transfers)...</source>
+        <translation>正在同步剪贴板（%1 项）…</translation>
+    </message>
+</context>
+<context>
     <name>ComputerSettingsDialog</name>
     <message>
         <source>Computer settings</source>

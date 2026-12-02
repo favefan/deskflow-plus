@@ -23,7 +23,7 @@ public:
   ~IpcServer() override;
 
   void listen();
-  void broadcastCommand(const QString &command, const QString &args = "");
+  void broadcastCommand(const QString &command, const QString &args = "", bool queueIfDisconnected = true);
 
 Q_SIGNALS:
   void logLevelChanged(const QString &logLevel);

@@ -28,6 +28,7 @@
 #include "gui/TlsUtility.h"
 #include "gui/core/CoreProcess.h"
 #include "gui/ipc/DaemonIpcClient.h"
+#include "gui/widgets/ClipboardTransferCard.h"
 #include "gui/widgets/LogDock.h"
 #include "net/FingerprintDatabase.h"
 #include "widgets/StatusBar.h"
@@ -62,6 +63,7 @@ using namespace deskflow::gui;
 MainWindow::MainWindow()
     : ui{std::make_unique<Ui::MainWindow>()},
       m_coreProcess(m_serverConfig),
+      m_clipboardTransferCard{std::make_unique<ClipboardTransferCard>()},
       m_trayIcon{new QSystemTrayIcon(this)},
       m_guiDupeChecker{new QLocalServer(this)},
       m_daemonIpcClient{new ipc::DaemonIpcClient(this)},
@@ -252,6 +254,14 @@ void MainWindow::connectSlots()
       Qt::QueuedConnection
   );
   connect(&m_coreProcess, &CoreProcess::connectionStateChanged, this, &MainWindow::coreConnectionStateChanged);
+  connect(
+      &m_coreProcess, &CoreProcess::clipboardTransferChanged, m_clipboardTransferCard.get(),
+      &ClipboardTransferCard::updateTransfer
+  );
+  connect(
+      &m_coreProcess, &CoreProcess::clipboardTransfersReset, m_clipboardTransferCard.get(),
+      &ClipboardTransferCard::clearActiveTransfers
+  );
   connect(&m_coreProcess, &CoreProcess::secureSocket, this, &MainWindow::secureSocket);
   connect(
       &m_coreProcess, &CoreProcess::daemonIpcClientConnectionFailed, this, &MainWindow::daemonIpcClientConnectionFailed

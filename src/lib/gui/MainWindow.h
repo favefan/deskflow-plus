@@ -30,6 +30,7 @@ class QMenu;
 class QLocalServer;
 
 class DeskflowApplication;
+class ClipboardTransferCard;
 class LogDock;
 class StatusBar;
 
@@ -173,6 +174,7 @@ private:
   ServerConfig m_serverConfig;
   deskflow::gui::CoreProcess m_coreProcess;
   QSet<QString> m_ignoredClients;
+  std::unique_ptr<ClipboardTransferCard> m_clipboardTransferCard;
   bool m_newClientPromptShowing = false;
   bool m_serverConfigDialogVisible = false;
   QSize m_expandedSize = QSize();

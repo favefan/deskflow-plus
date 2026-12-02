@@ -9,6 +9,7 @@
 
 #include "common/Enums.h"
 #include "common/Settings.h"
+#include "deskflow/ipc/CoreIpc.h"
 #include "gui/FileTail.h"
 #include "gui/config/ServerConfig.h"
 
@@ -94,6 +95,8 @@ Q_SIGNALS:
   void retryIn(int seconds);
   void peerFingerprint(const QString &fingerprint);
   void missingKeyboardLayouts(const QString &layouts);
+  void clipboardTransferChanged(uint64_t id, ClipboardTransferState state, uint64_t bytes, uint64_t total);
+  void clipboardTransfersReset();
 
 private Q_SLOTS:
   void onProcessFinished(int exitCode, QProcess::ExitStatus);

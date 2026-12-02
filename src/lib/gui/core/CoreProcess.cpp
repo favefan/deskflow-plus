@@ -473,14 +473,19 @@ void CoreProcess::start(std::optional<ProcessMode> processModeOption)
           connect(m_coreIpcClient, &ipc::CoreIpcClient::connected, this, [] {
             qDebug("connected to core ipc server");
           });
-          connect(m_coreIpcClient, &ipc::CoreIpcClient::connectionFailed, this, [] {
+          connect(m_coreIpcClient, &ipc::CoreIpcClient::connectionFailed, this, [this, client = m_coreIpcClient] {
             qWarning("failed to establish core ipc connection");
+            if (m_coreIpcClient == client) {
+              Q_EMIT clipboardTransfersReset();
+            }
           });
           connect(m_coreIpcClient, &ipc::CoreIpcClient::serverShutdown, this, [this, client = m_coreIpcClient] {
             qDebug("core ipc server shut down cleanly");
             client->deleteLater();
-            if (m_coreIpcClient == client)
+            if (m_coreIpcClient == client) {
               m_coreIpcClient = nullptr;
+              Q_EMIT clipboardTransfersReset();
+            }
           });
 
           m_coreIpcClient->connectToServer();
@@ -620,8 +625,12 @@ void CoreProcess::setProcessState(ProcessState state)
       "core process state changed: %s -> %s", //
       qPrintable(processStateToString(m_processState)), qPrintable(processStateToString(state))
   );
+  const auto wasStarted = m_processState == ProcessState::Started;
   m_processState = state;
   Q_EMIT processStateChanged(state);
+  if (wasStarted) {
+    Q_EMIT clipboardTransfersReset();
+  }
 }
 
 void CoreProcess::onCoreIpcMessageReceived(const QString &command, const QString &args)
@@ -662,6 +671,24 @@ void CoreProcess::onCoreIpcMessageReceived(const QString &command, const QString
     Q_EMIT peerFingerprint(args);
   } else if (command == "missingKeyboardLayouts") {
     Q_EMIT missingKeyboardLayouts(args);
+  } else if (command == "clipboardTransfer" && m_processState == ProcessState::Started && m_coreIpcClient &&
+             sender() == m_coreIpcClient && m_coreIpcClient->isConnected()) {
+    const auto fields = args.split(',');
+    if (fields.size() != 4) {
+      return;
+    }
+    bool idOk = false;
+    bool stateOk = false;
+    bool bytesOk = false;
+    bool totalOk = false;
+    const auto id = fields.at(0).toULongLong(&idOk);
+    const auto state = fields.at(1).toInt(&stateOk);
+    const auto bytes = fields.at(2).toULongLong(&bytesOk);
+    const auto total = fields.at(3).toULongLong(&totalOk);
+    if (idOk && id > 0 && stateOk && state >= static_cast<int>(ClipboardTransferState::Started) &&
+        state <= static_cast<int>(ClipboardTransferState::Superseded) && bytesOk && totalOk) {
+      Q_EMIT clipboardTransferChanged(id, static_cast<ClipboardTransferState>(state), bytes, total);
+    }
   }
 }
 
