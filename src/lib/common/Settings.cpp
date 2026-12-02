@@ -346,6 +346,9 @@ QVariant Settings::defaultValue(const QString &key)
   if (key == Daemon::Elevate)
     return !Settings::isPortableMode();
 
+  if (key == Gui::AutoUpdateCheck && !kUpstreamUpdatesEnabled)
+    return false;
+
   if (key == Gui::UpdateCheckUrl)
     return kUrlUpdateCheck;
 

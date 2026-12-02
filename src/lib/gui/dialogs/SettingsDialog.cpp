@@ -32,6 +32,7 @@ SettingsDialog::SettingsDialog(QWidget *parent, const ServerConfig &serverConfig
 {
 
   ui->setupUi(this);
+  ui->cbAutoUpdate->setVisible(kUpstreamUpdatesEnabled);
   layout()->addWidget(m_buttonBox);
   ui->tabWidget->setCurrentIndex(0);
 

@@ -484,7 +484,8 @@ void MainWindow::openAboutDialog()
 
 void MainWindow::openGetNewVersionUrl() const
 {
-  QDesktopServices::openUrl(QUrl(kUrlDownload));
+  if (kUpstreamUpdatesEnabled)
+    QDesktopServices::openUrl(QUrl(kUrlDownload));
 }
 
 void MainWindow::openSettings()
@@ -661,14 +662,16 @@ void MainWindow::open()
   const auto kCriticalDialogDelay = 100;
   QTimer::singleShot(kCriticalDialogDelay, this, &messages::raiseCriticalDialog);
 
-  if (!Settings::value(Settings::Gui::AutoUpdateCheck).isValid()) {
-    Settings::setValue(Settings::Gui::AutoUpdateCheck, messages::showUpdateCheckOption(this));
-  }
+  if (kUpstreamUpdatesEnabled) {
+    if (!Settings::value(Settings::Gui::AutoUpdateCheck).isValid()) {
+      Settings::setValue(Settings::Gui::AutoUpdateCheck, messages::showUpdateCheckOption(this));
+    }
 
-  if (Settings::value(Settings::Gui::AutoUpdateCheck).toBool()) {
-    m_versionChecker.checkLatest();
-  } else {
-    qDebug() << "skipping check for new version, disabled";
+    if (Settings::value(Settings::Gui::AutoUpdateCheck).toBool()) {
+      m_versionChecker.checkLatest();
+    } else {
+      qDebug() << "skipping check for new version, disabled";
+    }
   }
 
   if (Settings::value(Settings::Gui::AutoStartCore).toBool()) {

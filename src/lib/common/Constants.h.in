@@ -14,6 +14,7 @@ const auto kDaemonBinName = "@CMAKE_PROJECT_NAME@-daemon";
 const auto kDaemonIpcName = "@DESKFLOW_IPC_ID@-daemon";
 const auto kGuiInstanceName = "@DESKFLOW_IPC_ID@-gui";
 const auto kRevFqdnName = "@CMAKE_PROJECT_REV_FQDN@";
+constexpr bool kUpstreamUpdatesEnabled = @DESKFLOW_UPSTREAM_UPDATES_ENABLED@;
 
 const auto kCopyright = //
     "Copyright @CMAKE_PROJECT_COPYRIGHT@\n"
