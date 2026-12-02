@@ -14,6 +14,10 @@
 #include "deskflow/ProtocolUtil.h"
 #include "io/IStream.h"
 
+#if defined(Q_OS_WIN)
+#include "filetransfer/Integration.h"
+#endif
+
 #include <cstring>
 
 //
@@ -355,7 +359,13 @@ void ClientProxy1_0::setOptions(const OptionsList &options)
     return;
   }
 
+#if defined(Q_OS_WIN)
+  auto wireOptions = options;
+  deskflow::filetransfer::appendOptions(wireOptions, getName());
+  ProtocolUtil::writef(getStream(), kMsgDSetOptions, &wireOptions);
+#else
   ProtocolUtil::writef(getStream(), kMsgDSetOptions, &options);
+#endif
 
   // check options
   for (uint32_t i = 0, n = (uint32_t)options.size(); i < n; i += 2) {

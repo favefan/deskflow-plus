@@ -8,6 +8,10 @@
 
 #include "deskflow/ServerApp.h"
 
+#if defined(Q_OS_WIN)
+#include "filetransfer/Integration.h"
+#endif
+
 #include "arch/Arch.h"
 #include "base/IEventQueue.h"
 #include "base/Log.h"
@@ -198,6 +202,9 @@ void ServerApp::stopServer()
 {
   using enum ServerState;
   if (m_serverState == Started) {
+#if defined(Q_OS_WIN)
+    deskflow::filetransfer::stop();
+#endif
     closeServer(m_server);
     closeClientListener(m_listener);
     m_server = nullptr;
@@ -373,6 +380,9 @@ bool ServerApp::startServer()
     listener->setServer(m_server);
     m_server->setListener(listener);
     m_listener = listener;
+#if defined(Q_OS_WIN)
+    deskflow::filetransfer::startServer(m_config->getDeskflowAddress().getPort());
+#endif
     LOG_DEBUG("started server, waiting for clients");
     ipcSendConnectionState(deskflow::core::ConnectionState::Listening);
     m_serverState = Started;

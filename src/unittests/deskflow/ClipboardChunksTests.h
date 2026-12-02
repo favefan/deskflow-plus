@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
  */
 
+#include "arch/Arch.h"
 #include "base/Log.h"
 
 #include <QTest>
@@ -22,7 +23,9 @@ private Q_SLOTS:
   void assembleRefusesExpectedSizeBeyondLimit();
   void assembleDiscardsOversizeTransferThenAcceptsNext();
   void assembleAcceptsStartDuringOversizeTransfer();
+  void sendingWaitsForStreamToDrainBetweenChunks();
 
 private:
+  Arch m_arch;
   Log m_log;
 };

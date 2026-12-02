@@ -12,6 +12,9 @@
 #include "deskflow/ClipboardChunk.h"
 #include "deskflow/ClipboardTypes.h"
 #include "deskflow/KeyTypes.h"
+#include "deskflow/StreamChunker.h"
+
+#include <chrono>
 
 class Client;
 class ClientInfo;
@@ -50,6 +53,11 @@ public:
   void onInfoChanged();
   bool onGrabClipboard(ClipboardID);
   void onClipboardChanged(ClipboardID, const IClipboard *);
+  void onClipboardChanged(ClipboardID id, uint32_t sequence, std::string data);
+  uint32_t getClipboardSequence() const
+  {
+    return m_seqNum;
+  }
 
   //@}
 
@@ -78,6 +86,7 @@ private:
   void sendInfo(const ClientInfo &);
 
   void resetKeepAliveAlarm();
+  void scheduleKeepAliveAlarm(double delay);
   void setKeepAliveRate(double);
 
   // modifier key translation
@@ -128,10 +137,13 @@ private:
   KeyModifierID m_modifierTranslationTable[kKeyModifierIDLast];
 
   double m_keepAliveAlarm = 0.0;
+  std::chrono::steady_clock::time_point m_lastClipboardActivity{};
   EventQueueTimer *m_keepAliveAlarmTimer = nullptr;
 
   MessageParser m_parser = &ServerProxy::parseHandshakeMessage;
   IEventQueue *m_events = nullptr;
+  StreamChunker m_clipboardSender;
+  ClipboardReceiveProgress m_clipboardProgress;
   std::string m_clipboardDataCached;
   ClipboardChunkAssemblyState m_clipboardChunkState;
 };

@@ -238,5 +238,8 @@ enum class EventTypes : uint32_t
 
   /// Stop libei
   EISessionClosed,
+
+  ClipboardCaptureRequested,
+  ClipboardCaptureCompleted,
 };
 } // namespace deskflow

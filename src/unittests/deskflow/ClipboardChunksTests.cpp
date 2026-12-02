@@ -7,14 +7,17 @@
 
 #include "ClipboardChunksTests.h"
 
+#include "base/EventQueue.h"
 #include "deskflow/ClipboardChunk.h"
 #include "deskflow/ProtocolTypes.h"
 #include "deskflow/ProtocolUtil.h"
+#include "deskflow/StreamChunker.h"
 #include "io/IStream.h"
 
 #include <algorithm>
 #include <cstring>
 #include <deque>
+#include <utility>
 
 namespace {
 
@@ -101,6 +104,16 @@ public:
     return m_buffer;
   }
 
+  std::string takeOutput()
+  {
+    return std::exchange(m_buffer, {});
+  }
+
+  bool hasPendingOutput() const override
+  {
+    return !m_buffer.empty();
+  }
+
   void close() override
   {
     m_outputShutdown = true;
@@ -163,6 +176,7 @@ std::string encodeClipboardMsg(ClipboardID id, uint32_t seq, uint8_t mark, const
 
 void ClipboardChunksTests::initTestCase()
 {
+  m_arch.init();
   m_log.setFilter(LogLevel::Level::Debug);
 }
 
@@ -334,6 +348,46 @@ void ClipboardChunksTests::assembleAcceptsStartDuringOversizeTransfer()
   QCOMPARE(ClipboardChunk::assemble(&stream, cached, id, seq, state, 4), TransferState::InProgress);
   QCOMPARE(ClipboardChunk::assemble(&stream, cached, id, seq, state, 4), TransferState::Finished);
   QCOMPARE(cached, std::string("WXYZ"));
+}
+
+void ClipboardChunksTests::sendingWaitsForStreamToDrainBetweenChunks()
+{
+  constexpr size_t chunkSize = 64 * 1024;
+  constexpr ClipboardID id = 0;
+  constexpr uint32_t sequence = 7;
+  const std::string payload = std::string(chunkSize, 'a') + std::string(chunkSize, 'b') + "last";
+  const auto frame = [](uint8_t kind, const std::string &data) {
+    return std::string(kMsgDClipboard, 4) + encodeClipboardMsg(id, sequence, kind, data);
+  };
+
+  BufferWriteStream stream;
+  EventQueue events;
+  StreamChunker chunker(&events, &stream);
+  const Event flushed(EventTypes::StreamOutputFlushed, stream.getEventTarget());
+
+  ProtocolUtil::writef(&stream, kMsgDMouseMove, 5, 8);
+  const auto mouseFrame = stream.str();
+  chunker.sendClipboard(payload, id, sequence);
+  QCOMPARE(stream.takeOutput(), mouseFrame);
+
+  QVERIFY(events.dispatchEvent(flushed));
+  QCOMPARE(stream.takeOutput(), frame(ChunkType::DataStart, std::to_string(payload.size())));
+  QVERIFY(events.dispatchEvent(flushed));
+  QCOMPARE(stream.takeOutput(), frame(ChunkType::DataChunk, payload.substr(0, chunkSize)));
+
+  // A queued flush event can arrive after the mouse event has filled the output buffer again.
+  ProtocolUtil::writef(&stream, kMsgDMouseMove, 5, 8);
+  QVERIFY(events.dispatchEvent(flushed));
+  QCOMPARE(stream.takeOutput(), mouseFrame);
+
+  QVERIFY(events.dispatchEvent(flushed));
+  QCOMPARE(stream.takeOutput(), frame(ChunkType::DataChunk, payload.substr(chunkSize, chunkSize)));
+  QVERIFY(events.dispatchEvent(flushed));
+  QCOMPARE(stream.takeOutput(), frame(ChunkType::DataChunk, "last"));
+  QVERIFY(events.dispatchEvent(flushed));
+  QCOMPARE(stream.takeOutput(), frame(ChunkType::DataEnd, ""));
+  QVERIFY(events.dispatchEvent(flushed));
+  QVERIFY(!stream.hasPendingOutput());
 }
 
 QTEST_MAIN(ClipboardChunksTests)

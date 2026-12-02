@@ -17,8 +17,12 @@
 #include "deskflow/OptionTypes.h"
 #include "deskflow/ProtocolTypes.h"
 #include "deskflow/ProtocolUtil.h"
-#include "deskflow/StreamChunker.h"
 #include "io/IStream.h"
+
+#if defined(Q_OS_WIN)
+#include "filetransfer/FileService.h"
+#include "filetransfer/Integration.h"
+#endif
 
 #include <cstring>
 
@@ -29,7 +33,8 @@
 ServerProxy::ServerProxy(Client *client, deskflow::IStream *stream, IEventQueue *events)
     : m_client(client),
       m_stream(stream),
-      m_events(events)
+      m_events(events),
+      m_clipboardSender(events, stream)
 {
   assert(m_client != nullptr);
   assert(m_stream != nullptr);
@@ -42,9 +47,6 @@ ServerProxy::ServerProxy(Client *client, deskflow::IStream *stream, IEventQueue 
   m_events->addHandler(EventTypes::StreamInputReady, m_stream->getEventTarget(), [this](const auto &) {
     handleData();
   });
-  m_events->addHandler(EventTypes::ClipboardSending, this, [this](const auto &e) {
-    ClipboardChunk::send(m_stream, e.getDataObject());
-  });
 
   // send heartbeat
   setKeepAliveRate(kKeepAliveRate);
@@ -52,20 +54,28 @@ ServerProxy::ServerProxy(Client *client, deskflow::IStream *stream, IEventQueue 
 
 ServerProxy::~ServerProxy()
 {
+#if defined(Q_OS_WIN)
+  deskflow::filetransfer::stop();
+#endif
   setKeepAliveRate(-1.0);
   m_events->removeHandler(EventTypes::StreamInputReady, m_stream->getEventTarget());
-  m_events->removeHandler(EventTypes::ClipboardSending, this);
 }
 
 void ServerProxy::resetKeepAliveAlarm()
+{
+  m_lastClipboardActivity = {};
+  scheduleKeepAliveAlarm(m_keepAliveAlarm);
+}
+
+void ServerProxy::scheduleKeepAliveAlarm(double delay)
 {
   if (m_keepAliveAlarmTimer != nullptr) {
     m_events->removeHandler(EventTypes::Timer, m_keepAliveAlarmTimer);
     m_events->deleteTimer(m_keepAliveAlarmTimer);
     m_keepAliveAlarmTimer = nullptr;
   }
-  if (m_keepAliveAlarm > 0.0) {
-    m_keepAliveAlarmTimer = m_events->newOneShotTimer(m_keepAliveAlarm, nullptr);
+  if (delay > 0.0) {
+    m_keepAliveAlarmTimer = m_events->newOneShotTimer(delay, nullptr);
     m_events->addHandler(EventTypes::Timer, m_keepAliveAlarmTimer, [this](const auto &) { handleKeepAliveAlarm(); });
   }
 }
@@ -326,6 +336,15 @@ ServerProxy::ConnectionResult ServerProxy::parseMessage(const uint8_t *code)
 
 void ServerProxy::handleKeepAliveAlarm()
 {
+  if (m_lastClipboardActivity != std::chrono::steady_clock::time_point{}) {
+    const auto idleFor =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - m_lastClipboardActivity).count();
+    if (idleFor < m_keepAliveAlarm) {
+      scheduleKeepAliveAlarm(m_keepAliveAlarm - idleFor);
+      return;
+    }
+  }
+
   LOG_INFO("server is dead");
   requestDisconnect("server is not responding");
 }
@@ -357,6 +376,12 @@ void ServerProxy::onInfoChanged()
 
 bool ServerProxy::onGrabClipboard(ClipboardID id)
 {
+  m_clipboardSender.cancelClipboard(id);
+#if defined(Q_OS_WIN)
+  if (id == kClipboardSelection && deskflow::filetransfer::FileService::instance().isConnected()) {
+    return true;
+  }
+#endif
   LOG_VERBOSE("sending clipboard %d changed", id);
   ProtocolUtil::writef(m_stream, kMsgCClipboard, id, m_seqNum);
   return true;
@@ -364,10 +389,18 @@ bool ServerProxy::onGrabClipboard(ClipboardID id)
 
 void ServerProxy::onClipboardChanged(ClipboardID id, const IClipboard *clipboard)
 {
-  std::string data = IClipboard::marshall(clipboard);
-  LOG_DEBUG("sending clipboard %d seqnum=%d", id, m_seqNum);
+  onClipboardChanged(id, m_seqNum, IClipboard::marshall(clipboard));
+}
 
-  StreamChunker::sendClipboard(data, data.size(), id, m_seqNum, m_events, this);
+void ServerProxy::onClipboardChanged(ClipboardID id, uint32_t sequence, std::string data)
+{
+#if defined(Q_OS_WIN)
+  if (id == kClipboardSelection && deskflow::filetransfer::FileService::instance().isConnected()) {
+    return;
+  }
+#endif
+  LOG_DEBUG("sending clipboard %d seqnum=%d", id, sequence);
+  m_clipboardSender.sendClipboard(std::move(data), id, sequence);
 }
 
 void ServerProxy::flushCompressedMouse()
@@ -534,9 +567,15 @@ void ServerProxy::setClipboard()
   ClipboardID id;
   uint32_t seq;
 
-  auto r = ClipboardChunk::assemble(
-      m_stream, m_clipboardDataCached, id, seq, m_clipboardChunkState, m_client->getMaximumClipboardReceiveSizeBytes()
-  );
+  const auto limit = m_client->getMaximumClipboardReceiveSizeBytes();
+  auto r = ClipboardChunk::assemble(m_stream, m_clipboardDataCached, id, seq, m_clipboardChunkState, limit);
+  if (r != TransferState::Error) {
+    // An authenticated clipboard frame proves liveness even when a keepalive is still queued.
+    m_lastClipboardActivity = std::chrono::steady_clock::now();
+  }
+  if (r != TransferState::Finished) {
+    m_clipboardProgress.report(r, m_clipboardDataCached.size(), m_clipboardChunkState.expectedSize, limit);
+  }
 
   if (r == TransferState::Started) {
     size_t size = ClipboardChunk::getExpectedSize(m_clipboardChunkState);
@@ -548,6 +587,7 @@ void ServerProxy::setClipboard()
     Clipboard clipboard;
     clipboard.unmarshall(m_clipboardDataCached, 0);
     m_client->setClipboard(id, &clipboard);
+    m_clipboardProgress.report(r, m_clipboardDataCached.size(), m_clipboardChunkState.expectedSize, limit);
     m_clipboardDataCached.clear();
     m_clipboardDataCached.shrink_to_fit();
 
@@ -562,12 +602,20 @@ void ServerProxy::grabClipboard()
   // parse
   ClipboardID id;
   uint32_t seqNum;
-  ProtocolUtil::readf(m_stream, kMsgCClipboard + 4, &id, &seqNum);
+  if (!ProtocolUtil::readf(m_stream, kMsgCClipboard + 4, &id, &seqNum)) {
+    requestDisconnect("invalid clipboard ownership message from server");
+    return;
+  }
   LOG_DEBUG("recv grab clipboard %d", id);
 
   // validate
   if (id >= kClipboardEnd) {
     return;
+  }
+  if (m_clipboardChunkState.active && m_clipboardChunkState.id == id) {
+    m_clipboardProgress.supersede();
+    m_clipboardChunkState = {};
+    std::string().swap(m_clipboardDataCached);
   }
 
   // forward
@@ -768,6 +816,9 @@ void ServerProxy::setOptions()
 
   // forward
   m_client->setOptions(options);
+#if defined(Q_OS_WIN)
+  deskflow::filetransfer::handleOptions(options, m_client->getServerAddress().getHostname(), m_client->getName());
+#endif
 
   // update modifier table
   for (uint32_t i = 0, n = (uint32_t)options.size(); i < n; i += 2) {

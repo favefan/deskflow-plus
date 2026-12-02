@@ -15,7 +15,13 @@
 #include "deskflow/ISecondaryComputer.h"
 #include "deskflow/OptionTypes.h"
 
+#include <functional>
+#include <memory>
+
+class Clipboard;
 class IClipboard;
+
+using ClipboardCapture = std::function<void(std::unique_ptr<Clipboard>)>;
 
 //! Computer interface
 /*!
@@ -76,6 +82,18 @@ public:
   Set the contents of the system clipboard indicated by \c id.
   */
   virtual bool setClipboard(ClipboardID id, const IClipboard *) = 0;
+
+  //! Queue a clipboard read on a platform-owned worker, or return false for a native-thread read.
+  virtual bool requestClipboardCapture(ClipboardID, ClipboardCapture) const
+  {
+    return false;
+  }
+
+  //! Re-read on leave if the owner can change the contents without a notification.
+  virtual bool clipboardNeedsRefreshOnLeave() const
+  {
+    return false;
+  }
 
   //! Check clipboard owner
   /*!

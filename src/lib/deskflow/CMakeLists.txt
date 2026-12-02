@@ -100,3 +100,7 @@ target_link_libraries(${lib_name}
 if(UNIX AND NOT APPLE)
   target_link_libraries(${lib_name} PRIVATE server)
 endif()
+
+if(WIN32)
+  target_link_libraries(${lib_name} PRIVATE filetransfer)
+endif()

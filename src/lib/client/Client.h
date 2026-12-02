@@ -17,6 +17,7 @@
 #include "net/NetworkAddress.h"
 
 #include <climits>
+#include <memory>
 #include <string>
 
 class Event;
@@ -192,7 +193,8 @@ public:
 
 private:
   void saveRelativeRestorePosition();
-  void sendClipboard(ClipboardID);
+  void requestClipboard(ClipboardID);
+  void resetClipboard(ClipboardID);
   void sendEvent(deskflow::EventTypes);
   void sendConnectionFailedEvent(const char *msg);
   void setupConnecting();
@@ -216,10 +218,20 @@ private:
   void handleHello();
   void handleSuspend();
   void handleResume();
-  void sendClipboardThread(void *);
   void bindNetworkInterface(IDataSocket *socket) const;
 
 private:
+  struct ClipboardState
+  {
+    bool m_owned = false;
+    bool m_pending = false;
+    bool m_capturing = false;
+    bool m_reportCaptureFailure = false;
+    uint64_t m_generation = 0;
+    uint32_t m_sequence = 0;
+    std::string m_lastSentData;
+  };
+
   std::string m_name;
   NetworkAddress m_serverAddress;
   ISocketFactory *m_socketFactory = nullptr;
@@ -231,10 +243,8 @@ private:
   bool m_active = false;
   bool m_suspended = false;
   bool m_connectOnResume = false;
-  bool m_ownClipboard[kClipboardEnd];
-  bool m_sentClipboard[kClipboardEnd];
-  IClipboard::Time m_timeClipboard[kClipboardEnd];
-  std::string m_dataClipboard[kClipboardEnd];
+  ClipboardState m_clipboards[kClipboardEnd];
+  std::shared_ptr<void> m_clipboardLifetime = std::make_shared<int>(0);
   IEventQueue *m_events = nullptr;
   bool m_useSecureNetwork = false;
   bool m_enableClipboard = true;

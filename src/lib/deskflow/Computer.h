@@ -13,8 +13,12 @@
 #include "deskflow/MouseTypes.h"
 #include "deskflow/OptionTypes.h"
 
+#include <functional>
+#include <memory>
 #include <string>
 
+class Clipboard;
+class Event;
 class IClipboard;
 class IPlatformComputer;
 class IEventQueue;
@@ -29,6 +33,8 @@ primary or secondary computer.
 class Computer : public IComputer
 {
 public:
+  using ClipboardCaptureResult = std::function<void(std::unique_ptr<Clipboard>, std::string)>;
+
   Computer(IPlatformComputer *platformComputer, IEventQueue *events);
   Computer(Computer const &) = delete;
   Computer(Computer &&) = delete;
@@ -96,6 +102,11 @@ public:
   Grabs (i.e. take ownership of) the system clipboard.
   */
   void grabClipboard(ClipboardID);
+
+  //! Call back on the core event thread. A null snapshot means capture failed,
+  //! and an empty encoding with a snapshot means the data exceeded maxBytes.
+  void requestClipboard(ClipboardID id, size_t maxBytes, ClipboardCaptureResult callback);
+  bool clipboardNeedsRefreshOnLeave() const;
 
   //! Activate/deactivate computer saver
   /*!
@@ -291,6 +302,9 @@ protected:
   void leaveSecondary();
 
 private:
+  struct ClipboardCaptureDispatcher;
+  void handleClipboardCapture(const Event &event);
+
   // our platform dependent computer
   IPlatformComputer *m_computer = nullptr;
 
@@ -311,6 +325,7 @@ private:
   bool m_fakeInput = false;
 
   IEventQueue *m_events = nullptr;
+  std::shared_ptr<ClipboardCaptureDispatcher> m_clipboardCaptureDispatcher;
 };
 
 } // namespace deskflow

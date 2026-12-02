@@ -12,7 +12,11 @@
 #include "platform/MSWindowsHook.h"
 #include "platform/MSWindowsPowerManager.h"
 
+#include <QThreadPool>
+
+#include <atomic>
 #include <map>
+#include <memory>
 #include <string>
 
 #define WIN32_LEAN_AND_MEAN
@@ -112,6 +116,7 @@ public:
   bool canLeave() override;
   void leave() override;
   bool setClipboard(ClipboardID, const IClipboard *) override;
+  bool requestClipboardCapture(ClipboardID id, ClipboardCapture callback) const override;
   void checkClipboards() override;
   void openScreensaver(bool notify) override;
   void closeScreensaver() override;
@@ -303,6 +308,11 @@ private:
   HWND m_window = nullptr;
   DWORD m_clipboardSequenceNumber = 0;
   bool m_ownClipboard = false;
+  bool m_remoteFileClipboard = false;
+  struct ClipboardCaptureCache;
+  mutable std::unique_ptr<ClipboardCaptureCache> m_clipboardCaptureCache;
+  mutable std::atomic<DWORD> m_renderedClipboardSequence{0};
+  mutable QThreadPool m_clipboardCaptureWorker;
 
   // one desk per desktop and a cond var to communicate with it
   MSWindowsDesks *m_desks = nullptr;

@@ -17,8 +17,8 @@
 #include "deskflow/OptionTypes.h"
 #include "deskflow/PacketStreamFilter.h"
 #include "deskflow/ProtocolTypes.h"
-#include "deskflow/StreamChunker.h"
 #include "deskflow/ipc/CoreIpc.h"
+#include "filetransfer/FileService.h"
 #include "net/TCPSocket.h"
 #include "server/ClientListener.h"
 #include "server/ClientProxy.h"
@@ -59,11 +59,6 @@ Server::Server(ServerConfig &config, PrimaryClient *primaryClient, deskflow::Com
   for (auto &clipboard : m_clipboards) {
     clipboard.m_clipboardOwner = primaryName;
     clipboard.m_clipboardSeqNum = m_seqNum;
-    if (clipboard.m_clipboard.open(0)) {
-      clipboard.m_clipboard.empty();
-      clipboard.m_clipboard.close();
-    }
-    clipboard.m_clipboardData = clipboard.m_clipboard.marshall();
   }
 
   // install event handlers
@@ -152,6 +147,7 @@ Server::Server(ServerConfig &config, PrimaryClient *primaryClient, deskflow::Com
 
 Server::~Server()
 {
+  m_clipboardLifetime.reset();
   // remove event handlers and timers
   using enum EventTypes;
   m_events->removeHandler(KeyStateKeyDown, m_inputFilter);
@@ -460,16 +456,7 @@ void Server::switchComputer(BaseClientProxy *dst, int32_t x, int32_t y, bool for
       return;
     }
 
-    // update the primary client's clipboards if we're leaving the
-    // primary computer.
-    if (m_active == m_primaryClient && m_enableClipboard) {
-      for (ClipboardID id = 0; id < kClipboardEnd; ++id) {
-        const ClipboardInfo &clipboard = m_clipboards[id];
-        if (clipboard.m_clipboardOwner == getName(m_primaryClient)) {
-          onClipboardChanged(m_primaryClient, id, clipboard.m_clipboardSeqNum);
-        }
-      }
-    }
+    const bool leavingPrimary = m_active == m_primaryClient;
 
 #if defined(__APPLE__)
     if (dst != m_primaryClient) {
@@ -493,13 +480,16 @@ void Server::switchComputer(BaseClientProxy *dst, int32_t x, int32_t y, bool for
     m_active->enter(x, y, m_seqNum, m_primaryClient->getToggleMask(), forScreensaver);
 
     if (m_enableClipboard) {
-      // send the clipboard data to new active computer
       for (ClipboardID id = 0; id < kClipboardEnd; ++id) {
-        // Hackity hackity hack
-        if (m_clipboards[id].m_clipboard.marshall().size() > (m_maximumClipboardSize * 1024)) {
-          continue;
+        if (leavingPrimary) {
+          auto &clipboard = m_clipboards[id];
+          if (m_computer->clipboardNeedsRefreshOnLeave() && clipboard.m_clipboardOwner == getName(m_primaryClient) &&
+              !clipboard.m_capturing) {
+            clipboard.m_capturePending = true;
+          }
+          requestPrimaryClipboard(id);
         }
-        m_active->setClipboard(id, &m_clipboards[id].m_clipboard);
+        sendClipboardToActive(id);
       }
     }
 
@@ -1188,13 +1178,13 @@ void Server::handleClipboardGrabbed(const Event &event, BaseClientProxy *grabber
   );
   clipboard.m_clipboardOwner = getName(grabber);
   clipboard.m_clipboardSeqNum = info->m_sequenceNumber;
+  ++clipboard.m_generation;
+  clipboard.m_capturePending = grabber == m_primaryClient;
+  clipboard.m_reportCaptureFailure = true;
 
   // clear the clipboard data (since it's not known at this point)
-  if (clipboard.m_clipboard.open(0)) {
-    clipboard.m_clipboard.empty();
-    clipboard.m_clipboard.close();
-  }
-  clipboard.m_clipboardData = clipboard.m_clipboard.marshall();
+  clipboard.m_clipboard.reset();
+  clipboard.m_clipboardData.clear();
 
   // tell all other computers to take ownership of clipboard.  tell the
   // grabber that it's clipboard isn't dirty.
@@ -1207,9 +1197,8 @@ void Server::handleClipboardGrabbed(const Event &event, BaseClientProxy *grabber
     }
   }
 
-  if (grabber == m_primaryClient && m_active != m_primaryClient) {
-    LOG_DEBUG("clipboard grabbed while active computer was changed, resending clipboard data");
-    onClipboardChanged(m_primaryClient, info->m_id, clipboard.m_clipboardSeqNum);
+  if (grabber == m_primaryClient && (m_active != m_primaryClient || !m_computer->clipboardNeedsRefreshOnLeave())) {
+    requestPrimaryClipboard(info->m_id);
   }
 }
 
@@ -1437,37 +1426,87 @@ void Server::handleLockCursorToComputerEvent(const Event &event)
   }
 }
 
+void Server::requestPrimaryClipboard(ClipboardID id)
+{
+  auto &clipboard = m_clipboards[id];
+  if (!m_enableClipboard || m_maximumClipboardSize == 0 || !clipboard.m_capturePending || clipboard.m_capturing) {
+    return;
+  }
+
+  clipboard.m_capturePending = false;
+  clipboard.m_capturing = true;
+  const std::weak_ptr<void> lifetime{m_clipboardLifetime};
+  m_computer->requestClipboard(
+      id, getMaximumClipboardSizeBytes(),
+      [this, lifetime, id, generation = clipboard.m_generation](std::unique_ptr<Clipboard> snapshot, std::string data) {
+        if (lifetime.expired()) {
+          return;
+        }
+        auto &clipboard = m_clipboards[id];
+        clipboard.m_capturing = false;
+        if (generation != clipboard.m_generation) {
+          requestPrimaryClipboard(id);
+          return;
+        }
+        if (!m_enableClipboard || m_maximumClipboardSize == 0) {
+          clipboard.m_capturePending = true;
+          return;
+        }
+        if (!snapshot) {
+          clipboard.m_capturePending = true;
+          LOG_WARN("could not read clipboard %d", id);
+          if (clipboard.m_reportCaptureFailure) {
+            ipcSendClipboardTransfer(ipcNextClipboardTransferId(), ClipboardTransferState::Failed);
+            clipboard.m_reportCaptureFailure = false;
+          }
+          return;
+        }
+        if (data.empty() || data.size() > getMaximumClipboardSizeBytes()) {
+          LOG_WARN("not sending clipboard data, exceeds limit: %zu KB", m_maximumClipboardSize);
+          ipcSendClipboardTransfer(ipcNextClipboardTransferId(), ClipboardTransferState::Oversize);
+          return;
+        }
+        applyClipboard(m_primaryClient, id, std::move(snapshot), std::move(data));
+      }
+  );
+}
+
 void Server::onClipboardChanged(const BaseClientProxy *sender, ClipboardID id, uint32_t seqNum)
 {
-  ClipboardInfo &clipboard = m_clipboards[id];
-
-  // ignore update if sequence number is old
-  if (seqNum < clipboard.m_clipboardSeqNum) {
-    LOG_INFO("ignored computer \"%s\" update of clipboard %d (mis-sequenced)", getName(sender).c_str(), id);
+  const auto &clipboard = m_clipboards[id];
+  if (!m_enableClipboard || m_maximumClipboardSize == 0 || seqNum < clipboard.m_clipboardSeqNum ||
+      getName(sender) != clipboard.m_clipboardOwner) {
+    LOG_DEBUG("ignored computer \"%s\" update of clipboard %d", getName(sender).c_str(), id);
     return;
   }
 
-  // should be the expected client
-  assert(sender == m_clients.find(clipboard.m_clipboardOwner)->second);
-
-  // get data
-  sender->getClipboard(id, &clipboard.m_clipboard);
-
-  std::string data = clipboard.m_clipboard.marshall();
-  if (data.size() > m_maximumClipboardSize * 1024) {
-    LOG_WARN("not sending clipboard data, exceeds limit: %i KB", m_maximumClipboardSize);
+  auto snapshot = std::make_unique<Clipboard>();
+  if (!sender->getClipboard(id, snapshot.get())) {
     return;
   }
+  auto data = snapshot->marshall(getMaximumClipboardSizeBytes());
+  if (data.empty()) {
+    LOG_WARN("not forwarding clipboard data, exceeds limit: %zu KB", m_maximumClipboardSize);
+    return;
+  }
+  applyClipboard(sender, id, std::move(snapshot), std::move(data));
+}
 
-  // ignore if data hasn't changed
+void Server::applyClipboard(
+    const BaseClientProxy *sender, ClipboardID id, std::unique_ptr<Clipboard> snapshot, std::string data
+)
+{
+  auto &clipboard = m_clipboards[id];
   if (data == clipboard.m_clipboardData) {
     LOG_DEBUG("ignored computer \"%s\" update of clipboard %d (unchanged)", clipboard.m_clipboardOwner.c_str(), id);
+    sendClipboardToActive(id);
     return;
   }
 
   // got new data
   LOG_INFO("computer \"%s\" updated clipboard %d", clipboard.m_clipboardOwner.c_str(), id);
-  clipboard.m_clipboardData = data;
+  clipboard.m_clipboard = std::move(snapshot);
+  clipboard.m_clipboardData = std::move(data);
 
   // tell all clients except the sender that the clipboard is dirty
   for (ClientList::const_iterator index = m_clients.begin(); index != m_clients.end(); ++index) {
@@ -1475,8 +1514,18 @@ void Server::onClipboardChanged(const BaseClientProxy *sender, ClipboardID id, u
     client->setClipboardDirty(id, client != sender);
   }
 
-  // send the new clipboard to the active computer
-  m_active->setClipboard(id, &clipboard.m_clipboard);
+  sendClipboardToActive(id);
+}
+
+void Server::sendClipboardToActive(ClipboardID id)
+{
+  const auto &clipboard = m_clipboards[id];
+  const bool refreshingPrimary = clipboard.m_capturing && clipboard.m_clipboardOwner == getName(m_primaryClient);
+  if (!refreshingPrimary && clipboard.m_clipboard != nullptr &&
+      clipboard.m_clipboardData.size() <= getMaximumClipboardSizeBytes() &&
+      clipboard.m_clipboardOwner != getName(m_active)) {
+    m_active->setClipboard(id, clipboard.m_clipboard.get(), clipboard.m_clipboardData);
+  }
 }
 
 void Server::onScreensaver(bool activated)
@@ -1927,6 +1976,10 @@ bool Server::removeClient(BaseClientProxy *client)
   ClientSet::iterator i = m_clientSet.find(client);
   if (i == m_clientSet.end()) {
     return false;
+  }
+
+  if (client != m_primaryClient) {
+    deskflow::filetransfer::FileService::instance().forgetPeer(client->getName());
   }
 
   // remove event handlers

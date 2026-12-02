@@ -102,6 +102,12 @@ public:
   */
   virtual uint32_t getSize() const = 0;
 
+  //! True while output is waiting in the stream's write buffer.
+  virtual bool hasPendingOutput() const
+  {
+    return false;
+  }
+
   //@}
 };
 

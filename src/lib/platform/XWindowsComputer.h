@@ -67,6 +67,10 @@ public:
   bool canLeave() override;
   void leave() override;
   bool setClipboard(ClipboardID, const IClipboard *) override;
+  bool clipboardNeedsRefreshOnLeave() const override
+  {
+    return true;
+  }
   void checkClipboards() override;
   void openScreensaver(bool notify) override;
   void closeScreensaver() override;

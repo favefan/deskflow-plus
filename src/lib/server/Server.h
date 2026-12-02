@@ -19,6 +19,7 @@
 
 #include <climits>
 #include <map>
+#include <memory>
 #include <set>
 #include <vector>
 
@@ -325,6 +326,9 @@ private:
   void handleLockCursorToComputerEvent(const Event &event);
 
   // event processing
+  void requestPrimaryClipboard(ClipboardID id);
+  void applyClipboard(const BaseClientProxy *sender, ClipboardID id, std::unique_ptr<Clipboard>, std::string data);
+  void sendClipboardToActive(ClipboardID id);
   void onClipboardChanged(const BaseClientProxy *sender, ClipboardID id, uint32_t seqNum);
   void onScreensaver(bool activated);
   void onKeyDown(KeyID, KeyModifierMask, KeyButton, const std::string &, const char *computers);
@@ -366,10 +370,14 @@ private:
     ClipboardInfo() = default;
 
   public:
-    Clipboard m_clipboard;
+    std::unique_ptr<Clipboard> m_clipboard;
     std::string m_clipboardData;
     std::string m_clipboardOwner;
     uint32_t m_clipboardSeqNum = 0;
+    uint64_t m_generation = 0;
+    bool m_capturePending = true;
+    bool m_capturing = false;
+    bool m_reportCaptureFailure = false;
   };
   // Order suggested by clang
 
@@ -418,6 +426,7 @@ private:
 
   // clipboard cache
   ClipboardInfo m_clipboards[kClipboardEnd];
+  std::shared_ptr<void> m_clipboardLifetime = std::make_shared<int>(0);
 
   // used in hello message sent to the client
   NetworkProtocol m_protocol = NetworkProtocol::Barrier;

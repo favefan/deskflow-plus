@@ -25,12 +25,16 @@
 #include "platform/MSWindowsClipboard.h"
 #include "platform/MSWindowsDesks.h"
 #include "platform/MSWindowsEventQueueBuffer.h"
+#include "platform/MSWindowsFileClipboard.h"
 #include "platform/MSWindowsKeyState.h"
 #include "platform/MSWindowsScreenSaver.h"
+#include "platform/MSWindowsVirtualFiles.h"
 
+#include <QScopeGuard>
 #include <Shlobj.h>
 #include <algorithm>
 #include <comutil.h>
+#include <optional>
 #include <string.h>
 
 // suppress warning about GetVersionEx, which is used indirectly in this
@@ -79,6 +83,14 @@
 HINSTANCE MSWindowsComputer::s_windowInstance = nullptr;
 MSWindowsComputer *MSWindowsComputer::s_computer = nullptr;
 
+struct MSWindowsComputer::ClipboardCaptureCache
+{
+  DWORD sequence = 0;
+  Clipboard contents;
+  std::vector<std::filesystem::path> files;
+  std::optional<std::string> fileOffer;
+};
+
 MSWindowsComputer::MSWindowsComputer(bool isPrimary, bool useHooks, IEventQueue *events, bool enableLangSync)
     : PlatformComputer(events),
       m_isPrimary(isPrimary),
@@ -91,6 +103,7 @@ MSWindowsComputer::MSWindowsComputer(bool isPrimary, bool useHooks, IEventQueue 
 
   assert(s_windowInstance != nullptr);
   assert(s_computer == nullptr);
+  m_clipboardCaptureWorker.setMaxThreadCount(1);
 
   s_computer = this;
   try {
@@ -118,7 +131,7 @@ MSWindowsComputer::MSWindowsComputer(bool isPrimary, bool useHooks, IEventQueue 
       m_powerManager.disableSleep();
     }
 
-    OleInitialize(0);
+    MSWindowsFileClipboard::installAccessGuard();
   } catch (...) {
     delete m_keyState;
     delete m_desks;
@@ -145,6 +158,9 @@ MSWindowsComputer::~MSWindowsComputer()
   if (m_isEnabled) {
     disable();
   }
+  MSWindowsVirtualFiles::instance().nextWrite();
+  m_clipboardCaptureWorker.clear();
+  m_clipboardCaptureWorker.waitForDone();
   m_events->adoptBuffer(nullptr);
   m_events->removeHandler(EventTypes::System, m_events->getSystemTarget());
   delete m_keyState;
@@ -152,8 +168,6 @@ MSWindowsComputer::~MSWindowsComputer()
   delete m_screensaver;
   destroyWindow(m_window);
   destroyClass(m_class);
-
-  OleUninitialize();
 
   s_computer = nullptr;
 }
@@ -318,41 +332,117 @@ void MSWindowsComputer::leave()
   m_isOnComputer = false;
 }
 
-bool MSWindowsComputer::setClipboard(ClipboardID, const IClipboard *src)
+bool MSWindowsComputer::setClipboard(ClipboardID id, const IClipboard *src)
 {
-  MSWindowsClipboard dst(m_window);
-  if (src != nullptr) {
-    // save clipboard data
-    return Clipboard::copy(&dst, src);
-  } else {
-    // assert clipboard ownership
-    if (!dst.open(0)) {
-      return false;
-    }
-    dst.empty();
-    dst.close();
+  // Windows has one clipboard. An X11 selection update must not remove a file offer.
+  if (id == kClipboardSelection && m_remoteFileClipboard) {
     return true;
   }
+
+  auto &clipboard = MSWindowsVirtualFiles::instance();
+  const auto revision = clipboard.nextWrite();
+  const auto sequence = GetClipboardSequenceNumber();
+  MSWindowsVirtualFiles::NativeData data;
+  if (src != nullptr) {
+    if (!src->open(0)) {
+      return false;
+    }
+    const auto closeSource = qScopeGuard([src] { src->close(); });
+    if (id == kClipboardClipboard) {
+      const auto files = src->has(IClipboard::Format::FileList) ? src->get(IClipboard::Format::FileList) : std::string();
+      const auto text =
+          !files.empty() && src->has(IClipboard::Format::Text) ? src->get(IClipboard::Format::Text) : std::string();
+      m_remoteFileClipboard =
+          !files.empty() && MSWindowsFileClipboard::offerRemoteFiles(files, text, revision, sequence);
+      if (m_remoteFileClipboard) {
+        return true;
+      }
+    }
+    for (size_t i = 0; i < data.size(); ++i) {
+      const auto format = static_cast<IClipboard::Format>(i);
+      if (src->has(format)) {
+        data[i] = src->get(format);
+      }
+    }
+  } else if (id == kClipboardClipboard) {
+    m_remoteFileClipboard = false;
+  }
+
+  // EmptyClipboard and converters can wait on the previous clipboard owner.
+  // Keep those calls away from the thread processing input and screen switches.
+  return clipboard.setData(std::move(data), revision, sequence);
+}
+
+bool MSWindowsComputer::requestClipboardCapture(ClipboardID id, ClipboardCapture callback) const
+{
+  if (!callback) {
+    return false;
+  }
+
+  m_clipboardCaptureWorker.start([this, id, callback = std::move(callback)] {
+    const auto observedSequence = GetClipboardSequenceNumber();
+    if (!m_clipboardCaptureCache || observedSequence == 0 ||
+        m_clipboardCaptureCache->sequence != observedSequence) {
+      m_clipboardCaptureCache.reset();
+      MSWindowsClipboard source(nullptr);
+      if (!source.open(observedSequence)) {
+        callback(nullptr);
+        return;
+      }
+      if (MSWindowsClipboard::isOwnedByDeskflow()) {
+        source.close();
+        callback(nullptr);
+        return;
+      }
+      const auto closeSource = qScopeGuard([&source] { source.close(); });
+      const auto sequence = GetClipboardSequenceNumber();
+      auto capture = std::make_unique<ClipboardCaptureCache>();
+      capture->contents.open(sequence);
+      capture->contents.empty();
+      for (int i = 0; i < static_cast<int>(IClipboard::Format::TotalFormats); ++i) {
+        const auto format = static_cast<IClipboard::Format>(i);
+        if (source.has(format)) {
+          capture->contents.add(format, source.get(format));
+        }
+      }
+      capture->files = MSWindowsFileClipboard::copiedPaths();
+      capture->contents.close();
+      capture->sequence = GetClipboardSequenceNumber();
+      if (capture->sequence != sequence) {
+        // A delayed format was rendered while we held the native clipboard.
+        m_renderedClipboardSequence.store(capture->sequence);
+      }
+      m_clipboardCaptureCache = std::move(capture);
+    }
+
+    auto &capture = *m_clipboardCaptureCache;
+    auto snapshot = std::make_unique<Clipboard>();
+    if (!Clipboard::copy(snapshot.get(), &capture.contents, capture.sequence)) {
+      callback(nullptr);
+      return;
+    }
+    if (id == kClipboardClipboard && !capture.files.empty()) {
+      if (!capture.fileOffer) {
+        capture.fileOffer = MSWindowsFileClipboard::makeOffer(capture.files);
+      }
+      if (!capture.fileOffer->empty()) {
+        snapshot->open(capture.sequence);
+        snapshot->add(IClipboard::Format::FileList, *capture.fileOffer);
+        snapshot->close();
+      }
+    }
+    callback(std::move(snapshot));
+  });
+  return true;
 }
 
 void MSWindowsComputer::checkClipboards()
 {
-  // if we think we own the clipboard but we don't then somebody
-  // grabbed the clipboard on this computer without us knowing.
-  // tell the server that this computer grabbed the clipboard.
-  //
-  // this works around bugs in the clipboard viewer chain.
-  // sometimes NT will simply never send WM_DRAWCLIPBOARD
-  // messages for no apparent reason and rebooting fixes the
-  // problem.  since we don't want a broken clipboard until the
-  // next reboot we do this double check.  clipboard ownership
-  // won't be reflected on other computers until we leave but at
-  // least the clipboard itself will work.
-  if (m_ownClipboard && !MSWindowsClipboard::isOwnedByDeskflow()) {
-    LOG_DEBUG("clipboard changed: lost ownership and no notification received");
-    m_ownClipboard = false;
-    sendClipboardEvent(EventTypes::ClipboardGrabbed, kClipboardClipboard);
-    sendClipboardEvent(EventTypes::ClipboardGrabbed, kClipboardSelection);
+  // Account for a clipboard update that has not reached the event loop yet.
+  const DWORD sequence = GetClipboardSequenceNumber();
+  if (sequence != 0 && sequence != m_clipboardSequenceNumber) {
+    m_clipboardSequenceNumber = sequence;
+    onClipboardChange();
   }
 }
 
@@ -1349,12 +1439,14 @@ void MSWindowsComputer::onClipboardChange()
   // now notify client that somebody changed the clipboard (unless
   // we're the owner).
   if (!MSWindowsClipboard::isOwnedByDeskflow()) {
-    if (m_ownClipboard) {
-      LOG_DEBUG("clipboard changed: lost ownership");
-      m_ownClipboard = false;
-      sendClipboardEvent(EventTypes::ClipboardGrabbed, kClipboardClipboard);
-      sendClipboardEvent(EventTypes::ClipboardGrabbed, kClipboardSelection);
+    if (m_clipboardSequenceNumber != 0 && m_clipboardSequenceNumber == m_renderedClipboardSequence.load()) {
+      return;
     }
+    m_ownClipboard = false;
+    m_remoteFileClipboard = false;
+    MSWindowsVirtualFiles::instance().nextWrite();
+    sendClipboardEvent(EventTypes::ClipboardGrabbed, kClipboardClipboard);
+    sendClipboardEvent(EventTypes::ClipboardGrabbed, kClipboardSelection);
   } else if (!m_ownClipboard) {
     LOG_DEBUG("clipboard changed: %s owned", kAppId);
     m_ownClipboard = true;

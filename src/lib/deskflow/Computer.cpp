@@ -8,7 +8,10 @@
 #include "deskflow/Computer.h"
 #include "base/IEventQueue.h"
 #include "base/Log.h"
+#include "deskflow/Clipboard.h"
 #include "deskflow/IPlatformComputer.h"
+
+#include <mutex>
 
 #include <QProcess>
 
@@ -20,6 +23,44 @@
 namespace deskflow {
 
 namespace {
+
+// Events retain their dispatch target so a queued result cannot be delivered to a new Computer at a reused address.
+struct ClipboardCaptureRequest : EventData
+{
+  ClipboardCaptureRequest(
+      std::shared_ptr<void> target, ClipboardID id, size_t maxBytes, Computer::ClipboardCaptureResult callback
+  )
+      : m_target(std::move(target)),
+        m_id(id),
+        m_maxBytes(maxBytes),
+        m_callback(std::move(callback))
+  {
+  }
+
+  std::shared_ptr<void> m_target;
+  ClipboardID m_id;
+  size_t m_maxBytes;
+  Computer::ClipboardCaptureResult m_callback;
+};
+
+struct ClipboardCaptureCompletion : EventData
+{
+  ClipboardCaptureCompletion(
+      std::shared_ptr<void> target, std::unique_ptr<Clipboard> snapshot, std::string data,
+      Computer::ClipboardCaptureResult callback
+  )
+      : m_target(std::move(target)),
+        m_snapshot(std::move(snapshot)),
+        m_data(std::move(data)),
+        m_callback(std::move(callback))
+  {
+  }
+
+  std::shared_ptr<void> m_target;
+  std::unique_ptr<Clipboard> m_snapshot;
+  std::string m_data;
+  Computer::ClipboardCaptureResult m_callback;
+};
 
 bool runComputerCommand(const QString &commandLine)
 {
@@ -41,6 +82,14 @@ bool runComputerCommand(const QString &commandLine)
 
 } // namespace
 
+struct Computer::ClipboardCaptureDispatcher
+{
+  explicit ClipboardCaptureDispatcher(IEventQueue *events) : m_events(events) {}
+
+  std::mutex m_mutex;
+  IEventQueue *m_events;
+};
+
 //
 // Computer
 //
@@ -49,7 +98,8 @@ Computer::Computer(IPlatformComputer *platformComputer, IEventQueue *events)
     : m_computer(platformComputer),
       m_isPrimary(platformComputer->isPrimary()),
       m_entered(m_isPrimary),
-      m_events(events)
+      m_events(events),
+      m_clipboardCaptureDispatcher(std::make_shared<ClipboardCaptureDispatcher>(events))
 {
   assert(m_computer != nullptr);
 
@@ -57,10 +107,23 @@ Computer::Computer(IPlatformComputer *platformComputer, IEventQueue *events)
   resetOptions();
 
   LOG_DEBUG("opened display");
+
+  m_events->addHandler(EventTypes::ClipboardCaptureRequested, m_clipboardCaptureDispatcher.get(), [this](const auto &e) {
+    handleClipboardCapture(e);
+  });
+  m_events->addHandler(EventTypes::ClipboardCaptureCompleted, m_clipboardCaptureDispatcher.get(), [](const auto &e) {
+    auto *completion = static_cast<ClipboardCaptureCompletion *>(e.getDataObject());
+    completion->m_callback(std::move(completion->m_snapshot), std::move(completion->m_data));
+  });
 }
 
 Computer::~Computer()
 {
+  {
+    std::scoped_lock lock{m_clipboardCaptureDispatcher->m_mutex};
+    m_clipboardCaptureDispatcher->m_events = nullptr;
+  }
+  m_events->removeHandlers(m_clipboardCaptureDispatcher.get());
 
   if (m_enabled) {
     disable();
@@ -212,6 +275,40 @@ void Computer::setClipboard(ClipboardID id, const IClipboard *clipboard)
 void Computer::grabClipboard(ClipboardID id)
 {
   m_computer->setClipboard(id, nullptr);
+}
+
+void Computer::requestClipboard(ClipboardID id, size_t maxBytes, ClipboardCaptureResult callback)
+{
+  auto *request = new ClipboardCaptureRequest(m_clipboardCaptureDispatcher, id, maxBytes, std::move(callback));
+  m_events->addEvent(Event(EventTypes::ClipboardCaptureRequested, m_clipboardCaptureDispatcher.get(), request));
+}
+
+bool Computer::clipboardNeedsRefreshOnLeave() const
+{
+  return m_computer->clipboardNeedsRefreshOnLeave();
+}
+
+void Computer::handleClipboardCapture(const Event &event)
+{
+  auto *request = static_cast<ClipboardCaptureRequest *>(event.getDataObject());
+  auto complete = [dispatcher = m_clipboardCaptureDispatcher, maxBytes = request->m_maxBytes,
+                   callback = std::move(request->m_callback)](std::unique_ptr<Clipboard> snapshot) mutable {
+    auto data = snapshot ? snapshot->marshall(maxBytes) : std::string{};
+    std::scoped_lock lock{dispatcher->m_mutex};
+    if (dispatcher->m_events != nullptr) {
+      auto *result = new ClipboardCaptureCompletion(dispatcher, std::move(snapshot), std::move(data), std::move(callback));
+      dispatcher->m_events->addEvent(Event(EventTypes::ClipboardCaptureCompleted, dispatcher.get(), result));
+    }
+  };
+
+  if (!m_computer->requestClipboardCapture(request->m_id, complete)) {
+    // X11 and the portal must read clipboard contents on their native event thread.
+    auto snapshot = std::make_unique<Clipboard>();
+    if (!getClipboard(request->m_id, snapshot.get())) {
+      snapshot.reset();
+    }
+    complete(std::move(snapshot));
+  }
 }
 
 void Computer::screensaver(bool) const

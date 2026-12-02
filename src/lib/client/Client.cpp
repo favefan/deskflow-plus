@@ -23,7 +23,6 @@
 #include "deskflow/PacketStreamFilter.h"
 #include "deskflow/ProtocolTypes.h"
 #include "deskflow/ProtocolUtil.h"
-#include "deskflow/StreamChunker.h"
 #include "deskflow/ipc/CoreIpc.h"
 #include "net/IDataSocket.h"
 #include "net/ISocketFactory.h"
@@ -73,6 +72,7 @@ Client::Client(
 
 Client::~Client()
 {
+  m_clipboardLifetime.reset();
   m_events->removeHandler(EventTypes::ComputerSuspend, getEventTarget());
   m_events->removeHandler(EventTypes::ComputerResume, getEventTarget());
 
@@ -237,13 +237,12 @@ bool Client::leave()
 
   m_computer->leave();
 
-  if (m_enableClipboard) {
-    // send clipboards that we own and that have changed
-    for (ClipboardID id = 0; id < kClipboardEnd; ++id) {
-      if (m_ownClipboard[id]) {
-        sendClipboard(id);
-      }
+  for (ClipboardID id = 0; id < kClipboardEnd; ++id) {
+    auto &clipboard = m_clipboards[id];
+    if (m_computer->clipboardNeedsRefreshOnLeave() && clipboard.m_owned && !clipboard.m_capturing) {
+      clipboard.m_pending = true;
     }
+    requestClipboard(id);
   }
 
   return true;
@@ -251,16 +250,14 @@ bool Client::leave()
 
 void Client::setClipboard(ClipboardID id, const IClipboard *clipboard)
 {
+  resetClipboard(id);
   m_computer->setClipboard(id, clipboard);
-  m_ownClipboard[id] = false;
-  m_sentClipboard[id] = false;
 }
 
 void Client::grabClipboard(ClipboardID id)
 {
+  resetClipboard(id);
   m_computer->grabClipboard(id);
-  m_ownClipboard[id] = false;
-  m_sentClipboard[id] = false;
 }
 
 void Client::setClipboardDirty(ClipboardID, bool)
@@ -373,40 +370,65 @@ std::string Client::getName() const
   return m_name;
 }
 
-void Client::sendClipboard(ClipboardID id)
+void Client::resetClipboard(ClipboardID id)
 {
-  // note -- m_mutex must be locked on entry
-  assert(m_computer != nullptr);
-  assert(m_server != nullptr);
+  auto &clipboard = m_clipboards[id];
+  clipboard.m_owned = false;
+  clipboard.m_pending = false;
+  clipboard.m_lastSentData.clear();
+  ++clipboard.m_generation;
+}
 
-  // get clipboard data.  set the clipboard time to the last
-  // clipboard time before getting the data from the computer
-  // as the computer may detect an unchanged clipboard and
-  // avoid copying the data.
-  Clipboard clipboard;
-  if (clipboard.open(m_timeClipboard[id])) {
-    clipboard.close();
+void Client::requestClipboard(ClipboardID id)
+{
+  auto &clipboard = m_clipboards[id];
+  if (m_server == nullptr || !m_enableClipboard || m_maximumClipboardSize == 0 || !clipboard.m_pending ||
+      clipboard.m_capturing) {
+    return;
   }
-  m_computer->getClipboard(id, &clipboard);
 
-  // check time
-  if (m_timeClipboard[id] == 0 || clipboard.getTime() != m_timeClipboard[id]) {
-    // marshall the data
-    std::string data = clipboard.marshall();
-    if (data.size() >= m_maximumClipboardSize * 1024) {
-      LOG_WARN("not sending clipboard data, exceeds limit: %zu KB", m_maximumClipboardSize);
-      return;
-    }
-
-    // save new time
-    m_timeClipboard[id] = clipboard.getTime();
-    // save and send data if different or not yet sent
-    if (!m_sentClipboard[id] || data != m_dataClipboard[id]) {
-      m_sentClipboard[id] = true;
-      m_dataClipboard[id] = data;
-      m_server->onClipboardChanged(id, &clipboard);
-    }
-  }
+  clipboard.m_pending = false;
+  clipboard.m_capturing = true;
+  const std::weak_ptr<void> lifetime{m_clipboardLifetime};
+  m_computer->requestClipboard(
+      id, getMaximumClipboardReceiveSizeBytes(),
+      [this, lifetime, id, generation = clipboard.m_generation](std::unique_ptr<Clipboard> snapshot, std::string data) {
+        if (lifetime.expired()) {
+          return;
+        }
+        auto &clipboard = m_clipboards[id];
+        clipboard.m_capturing = false;
+        if (generation != clipboard.m_generation) {
+          requestClipboard(id);
+          return;
+        }
+        if (m_server == nullptr || !m_enableClipboard || m_maximumClipboardSize == 0) {
+          clipboard.m_pending = true;
+          return;
+        }
+        if (!snapshot) {
+          clipboard.m_pending = true;
+          LOG_WARN("could not read clipboard %d", id);
+          if (clipboard.m_reportCaptureFailure) {
+            ipcSendClipboardTransfer(ipcNextClipboardTransferId(), ClipboardTransferState::Failed);
+            clipboard.m_reportCaptureFailure = false;
+          }
+          return;
+        }
+        if (data.empty() || data.size() > getMaximumClipboardReceiveSizeBytes()) {
+          LOG_WARN("not sending clipboard data, exceeds limit: %zu KB", m_maximumClipboardSize);
+          ipcSendClipboardTransfer(ipcNextClipboardTransferId(), ClipboardTransferState::Oversize);
+          return;
+        }
+        if (m_computer->clipboardNeedsRefreshOnLeave()) {
+          if (data == clipboard.m_lastSentData) {
+            return;
+          }
+          clipboard.m_lastSentData = data;
+        }
+        m_server->onClipboardChanged(id, clipboard.m_sequence, std::move(data));
+      }
+  );
 }
 
 void Client::sendEvent(EventTypes type)
@@ -539,6 +561,9 @@ void Client::cleanupConnection()
 
 void Client::cleanupComputer()
 {
+  for (ClipboardID id = 0; id < kClipboardEnd; ++id) {
+    resetClipboard(id);
+  }
   if (m_server != nullptr) {
     if (m_ready) {
       m_computer->disable();
@@ -571,13 +596,6 @@ void Client::handleConnected()
   LOG_VERBOSE("connected, waiting for hello");
   cleanupConnecting();
   setupConnection();
-
-  // reset clipboard state
-  for (ClipboardID id = 0; id < kClipboardEnd; ++id) {
-    m_ownClipboard[id] = false;
-    m_sentClipboard[id] = false;
-    m_timeClipboard[id] = 0;
-  }
 }
 
 void Client::handleConnectionFailed(const Event &event)
@@ -643,24 +661,23 @@ void Client::handleShapeChanged()
 
 void Client::handleClipboardGrabbed(const Event &event)
 {
-  if (!m_enableClipboard || (m_maximumClipboardSize == 0)) {
+  if (m_server == nullptr || !m_enableClipboard || m_maximumClipboardSize == 0) {
     return;
   }
 
   const auto *info = static_cast<const IComputer::ClipboardInfo *>(event.getData());
 
-  // grab ownership
+  // Keep the grab's sequence even if the pointer crosses again before capture finishes.
+  auto &clipboard = m_clipboards[info->m_id];
+  ++clipboard.m_generation;
+  clipboard.m_sequence = m_server->getClipboardSequence();
+  clipboard.m_owned = true;
+  clipboard.m_pending = true;
+  clipboard.m_reportCaptureFailure = true;
+  clipboard.m_lastSentData.clear();
   m_server->onGrabClipboard(info->m_id);
-
-  // we now own the clipboard and it has not been sent to the server
-  m_ownClipboard[info->m_id] = true;
-  m_sentClipboard[info->m_id] = false;
-  m_timeClipboard[info->m_id] = 0;
-
-  // if we're not the active computer then send the clipboard now,
-  // otherwise we'll wait until we leave.
-  if (!m_active) {
-    sendClipboard(info->m_id);
+  if (!m_active || !m_computer->clipboardNeedsRefreshOnLeave()) {
+    requestClipboard(info->m_id);
   }
 }
 
