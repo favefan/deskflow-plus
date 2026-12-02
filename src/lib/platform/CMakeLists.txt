@@ -54,6 +54,8 @@ if(WIN32)
     MSWindowsDesks.h
     MSWindowsEventQueueBuffer.cpp
     MSWindowsEventQueueBuffer.h
+    MSWindowsFileClipboard.cpp
+    MSWindowsFileClipboard.h
     MSWindowsHook.cpp
     MSWindowsHook.h
     MSWindowsKeyState.cpp
@@ -66,6 +68,8 @@ if(WIN32)
     MSWindowsScreenSaver.h
     MSWindowsSession.cpp
     MSWindowsSession.h
+    MSWindowsVirtualFiles.cpp
+    MSWindowsVirtualFiles.h
     MSWindowsWatchdog.cpp
     MSWindowsWatchdog.h
   )
@@ -190,6 +194,10 @@ endif()
 add_library(platform STATIC ${PLATFORM_SOURCES})
 
 target_link_libraries(platform PUBLIC client ${libs})
+
+if(WIN32)
+  target_link_libraries(platform PRIVATE filetransfer)
+endif()
 
 if(UNIX)
   target_link_libraries(platform PRIVATE net app)
