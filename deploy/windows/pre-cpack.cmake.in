@@ -2,18 +2,16 @@
 # SPDX-License-Identifier: MIT
 
 if(CPACK_GENERATOR MATCHES 7Z|ZIP)
-  string(REPLACE " " "*" _TEMP_LIST "@CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS@")
-  set(${PORTABLE_LIBS} "")
-  foreach(ITEM ${_TEMP_LIST})
-    string(REPLACE "*" " " _ITEM ${ITEM})
-    file(COPY ${_ITEM} DESTINATION ${CPACK_TEMPORARY_INSTALL_DIRECTORY})
+  set(portable_runtime_libs "@CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS@")
+  foreach(runtime_lib IN LISTS portable_runtime_libs)
+    file(COPY "${runtime_lib}" DESTINATION "${CPACK_TEMPORARY_INSTALL_DIRECTORY}")
   endforeach()
-  file(WRITE ${CPACK_TEMPORARY_INSTALL_DIRECTORY}/settings/Deskflow.conf " ")
-  file(REMOVE ${CPACK_TEMPORARY_INSTALL_DIRECTORY}/deskflow-daemon.exe)
-  file(WRITE ${CPACK_TEMPORARY_INSTALL_DIRECTORY}/README.txt
-" Portable Deskflow: @CMAKE_PROJECT_VERSION@
+  file(WRITE "${CPACK_TEMPORARY_INSTALL_DIRECTORY}/settings/@CMAKE_PROJECT_PROPER_NAME@.conf" " ")
+  file(REMOVE "${CPACK_TEMPORARY_INSTALL_DIRECTORY}/deskflow-daemon.exe")
+  file(WRITE "${CPACK_TEMPORARY_INSTALL_DIRECTORY}/README.txt"
+" Portable @CMAKE_PROJECT_PROPER_NAME@ @DESKFLOW_RELEASE_VERSION@
 
-  The portable version must have the settings/Deskflow.conf file to save settings, or it will try to use the system settings location.
+  Keep the settings/@CMAKE_PROJECT_PROPER_NAME@.conf file beside the portable installation to use its own settings.
   The portable version does not include the daemon, so the client will not work at UAC prompts or the login screen.
 ")
 endif()

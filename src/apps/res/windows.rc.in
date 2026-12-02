@@ -8,7 +8,7 @@
 @EXE_ICON@
 
 #define VER_VERSION             @CMAKE_PROJECT_VERSION_MAJOR@,@CMAKE_PROJECT_VERSION_MINOR@,@CMAKE_PROJECT_VERSION_PATCH@,@CMAKE_PROJECT_VERSION_TWEAK@
-#define VER_VERSION_STR         "@CMAKE_PROJECT_VERSION@\0"
+#define VER_VERSION_STR         "@DESKFLOW_RELEASE_VERSION@\0"
 #define NAME_STR                "@CMAKE_PROJECT_PROPER_NAME@\0"
 
 VS_VERSION_INFO VERSIONINFO
@@ -29,8 +29,6 @@ BEGIN
             VALUE "FileVersion",      VER_VERSION_STR
             VALUE "InternalName",     NAME_STR
             VALUE "LegalCopyright",   "@CMAKE_PROJECT_COPYRIGHT@\0"
-            VALUE "LegalTrademarks1", "All Rights Reserved\0"
-            VALUE "LegalTrademarks2", "\0"
             VALUE "OriginalFilename", "@target@.exe\0"
             VALUE "ProductName",      NAME_STR
             VALUE "ProductVersion",   VER_VERSION_STR

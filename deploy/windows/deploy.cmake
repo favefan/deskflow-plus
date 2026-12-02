@@ -12,61 +12,68 @@ include(InstallRequiredSystemLibraries)
 configure_file(${MY_DIR}/pre-cpack.cmake.in ${CMAKE_CURRENT_BINARY_DIR}/pre-cpack.cmake @ONLY)
 set(CPACK_PRE_BUILD_SCRIPTS ${CMAKE_CURRENT_BINARY_DIR}/pre-cpack.cmake)
 
-configure_file(${MY_DIR}/cpack-options.cmake.in ${CMAKE_CURRENT_BINARY_DIR}/cpack-options.cmake @ONLY)
-set(CPACK_PROJECT_CONFIG_FILE ${CMAKE_CURRENT_BINARY_DIR}/cpack-options.cmake)
-
 set(OS_STRING "win-${BUILD_ARCHITECTURE}")
 
 list(APPEND CPACK_GENERATOR "ZIP")
 
-# If Wix4+ is installed make a package
-find_program(WIX_APP wix)
-if (NOT "${WIX_APP}" STREQUAL "")
-  set(CPACK_WIX_VERSION 4)
-  set(CPACK_WIX_ARCHITECTURE ${BUILD_ARCHITECTURE})
+set(CPACK_PACKAGE_NAME "${CMAKE_PROJECT_PROPER_NAME}")
+set(CPACK_PACKAGE_INSTALL_DIRECTORY "${DESKFLOW_WINDOWS_ID}")
+
+find_program(WIX_APP NAMES wix HINTS ENV WIX PATH_SUFFIXES bin)
+if(WIX_APP)
   list(APPEND CPACK_GENERATOR "WIX")
+  set(CPACK_WIX_EXECUTABLE "${WIX_APP}")
+  set(CPACK_WIX_VERSION 4)
+  set(CPACK_WIX_ARCHITECTURE "${BUILD_ARCHITECTURE}")
+
+  # MSI upgrade comparison uses only three fields, with an unsigned 16-bit build field.
+  # Reserve three decimal digits for the fork revision within each upstream patch.
+  if(NOT "${DESKFLOW_PLUS_REVISION}" MATCHES "^[0-9][0-9]?[0-9]?$")
+    message(FATAL_ERROR "The deskflow-plus MSI revision must be an integer from 0 to 999.")
+  endif()
+  if(CMAKE_PROJECT_VERSION_MAJOR GREATER 255 OR CMAKE_PROJECT_VERSION_MINOR GREATER 255 OR
+     CMAKE_PROJECT_VERSION_PATCH GREATER 65)
+    message(FATAL_ERROR "The project version is outside the Windows Installer version range.")
+  endif()
+  string(REGEX REPLACE "^0+" "" wix_revision "${DESKFLOW_PLUS_REVISION}")
+  if(wix_revision STREQUAL "")
+    set(wix_revision 0)
+  endif()
+  math(EXPR wix_build "${CMAKE_PROJECT_VERSION_PATCH} * 1000 + ${wix_revision}")
+  if(wix_build GREATER 65535)
+    message(FATAL_ERROR "The deskflow-plus MSI build number ${wix_build} exceeds 65535.")
+  endif()
+  set(DESKFLOW_WIX_VERSION "${CMAKE_PROJECT_VERSION_MAJOR}.${CMAKE_PROJECT_VERSION_MINOR}.${wix_build}")
+
+  set(CPACK_WIX_PROGRAM_MENU_FOLDER "${CMAKE_PROJECT_PROPER_NAME}")
+  set(CPACK_PACKAGE_EXECUTABLES "deskflow" "${CMAKE_PROJECT_PROPER_NAME}")
+  set(CPACK_WIX_UPGRADE_GUID "D7F25E43-8BA4-498E-9837-DB96713B2D8E")
+  set(CPACK_WIX_PRODUCT_ICON "${DESKFLOW_WINDOWS_ICON}")
+
+  list(APPEND CPACK_WIX_EXTENSIONS "WixToolset.Util.wixext" "WixToolset.Firewall.wixext")
+  list(APPEND CPACK_WIX_CUSTOM_XMLNS
+    "util=http://wixtoolset.org/schemas/v4/wxs/util"
+    "firewall=http://wixtoolset.org/schemas/v4/wxs/firewall"
+  )
+
+  configure_file(${MY_DIR}/wix-custom.h.in ${CMAKE_CURRENT_BINARY_DIR}/wix-custom.h @ONLY)
+  add_library(wix-custom SHARED ${MY_DIR}/wix-custom.cpp)
+  target_include_directories(wix-custom PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+  target_link_libraries(wix-custom PRIVATE Msi)
+
+  # Visual Studio builds a different custom action DLL for each configuration.
+  set(wix_patch_suffix "")
+  set(DESKFLOW_WIX_PATCH_SUFFIX "")
+  if(CMAKE_CONFIGURATION_TYPES)
+    set(wix_patch_suffix "-$<CONFIG>")
+    set(DESKFLOW_WIX_PATCH_SUFFIX "-\${CPACK_BUILD_CONFIG}")
+  endif()
+  configure_file(${MY_DIR}/wix-patch.xml.in ${CMAKE_CURRENT_BINARY_DIR}/wix-patch.configured.xml @ONLY)
+  file(GENERATE
+    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/wix-patch${wix_patch_suffix}.xml"
+    INPUT "${CMAKE_CURRENT_BINARY_DIR}/wix-patch.configured.xml"
+  )
 endif()
 
-set(CPACK_PACKAGE_NAME "${CMAKE_PROJECT_PROPER_NAME}")
-
-# Menu Entry
-set(CPACK_WIX_PROGRAM_MENU_FOLDER "${CMAKE_PROJECT_PROPER_NAME}")
-set(CPACK_PACKAGE_EXECUTABLES "deskflow" "${CMAKE_PROJECT_PROPER_NAME}")
-
-# Default Install Path
-set(CPACK_PACKAGE_INSTALL_DIRECTORY "${CMAKE_PROJECT_PROPER_NAME}")
-
-# Wix Specific Values
-set(CPACK_WIX_UPGRADE_GUID "027D1C8A-E7A5-4754-BB93-B2D45BFDBDC8")
-set(CPACK_WIX_UI_BANNER "${MY_DIR}/wix-banner.png")
-set(CPACK_WIX_UI_DIALOG "${MY_DIR}/wix-dialog.png")
-
-# Required Extra Extenstions
-list(APPEND CPACK_WIX_EXTENSIONS "WixToolset.Util.wixext" "WixToolset.Firewall.wixext")
-
-# Make sure to also put the xmlns for the ext into the wix block on generated files
-list(APPEND CPACK_WIX_CUSTOM_XMLNS "util=http://wixtoolset.org/schemas/v4/wxs/util" "firewall=http://wixtoolset.org/schemas/v4/wxs/firewall")
-
-# The patch has to know the full path of our msm file
-configure_file(
-  ${MY_DIR}/wix-patch.xml.in
-  ${CMAKE_CURRENT_BINARY_DIR}/wix-patch.xml @ONLY
-)
-
-# This patch set ups filewall rules, the service and msm module
-set(CPACK_WIX_PATCH_FILE "${CMAKE_CURRENT_BINARY_DIR}/wix-patch.xml")
-
-# Creates a DLL that can be used by our MSI for custom actions.
-configure_file(
-  ${MY_DIR}/wix-custom.h.in
-  ${CMAKE_CURRENT_BINARY_DIR}/wix-custom.h @ONLY
-)
-add_library(
-  wix-custom SHARED
-  ${MY_DIR}/wix-custom.cpp
-)
-target_include_directories(wix-custom PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-set_target_properties(wix-custom PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
-)
-target_link_libraries(wix-custom PRIVATE Msi)
+configure_file(${MY_DIR}/cpack-options.cmake.in ${CMAKE_CURRENT_BINARY_DIR}/cpack-options.cmake @ONLY)
+set(CPACK_PROJECT_CONFIG_FILE ${CMAKE_CURRENT_BINARY_DIR}/cpack-options.cmake)

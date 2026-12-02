@@ -89,10 +89,18 @@ if(WIN32)
     configure_file(cmake/vcpkg.json.in ${CMAKE_SOURCE_DIR}/vcpkg.json @ONLY)
 endif()
 
+set(DESKFLOW_BUILD_VERSION
+  "${DESKFLOW_VERSION_MAJOR}.${DESKFLOW_VERSION_MINOR}.${DESKFLOW_VERSION_PATCH}.${DESKFLOW_VERSION_TWEAK}"
+)
+if(WIN32)
+  # Upstream v1.27.0-30-g554230c8f. Fork commits use a separate release suffix.
+  set(DESKFLOW_BUILD_VERSION "1.27.0.30")
+endif()
+
 #Define our project
 project(
   deskflow
-  VERSION "${DESKFLOW_VERSION_MAJOR}.${DESKFLOW_VERSION_MINOR}.${DESKFLOW_VERSION_PATCH}.${DESKFLOW_VERSION_TWEAK}"
+  VERSION "${DESKFLOW_BUILD_VERSION}"
   DESCRIPTION "Keyboard and mouse sharing utility"
   HOMEPAGE_URL "https://deskflow.org"
   LANGUAGES C CXX
@@ -104,6 +112,20 @@ set(CMAKE_PROJECT_VENDOR "${CMAKE_PROJECT_PROPER_NAME} Devs")
 set(CMAKE_PROJECT_COPYRIGHT "(C) 2024-2026 ${CMAKE_PROJECT_VENDOR}")
 set(CMAKE_PROJECT_CONTACT "${CMAKE_PROJECT_PROPER_NAME} <maintainers@deskflow.org>")
 set(CMAKE_PROJECT_REV_FQDN "org.deskflow.deskflow")
+set(DESKFLOW_IPC_ID "${CMAKE_PROJECT_NAME}")
+set(DESKFLOW_RELEASE_VERSION "${CMAKE_PROJECT_VERSION}")
+
+if(WIN32)
+  set(CMAKE_PROJECT_PROPER_NAME "Deskflow plus")
+  set(CMAKE_PROJECT_VENDOR "Deskflow plus")
+  set(CMAKE_PROJECT_DESCRIPTION "Keyboard and mouse sharing utility (independent Deskflow fork)")
+  set(CMAKE_PROJECT_CONTACT "https://github.com/favefan/deskflow-plus")
+  set(DESKFLOW_WINDOWS_ID "deskflow-plus")
+  set(DESKFLOW_IPC_ID "${DESKFLOW_WINDOWS_ID}")
+  set(DESKFLOW_PLUS_REVISION "001")
+  set(DESKFLOW_RELEASE_VERSION "${CMAKE_PROJECT_VERSION}-plus${DESKFLOW_PLUS_REVISION}")
+  set(DESKFLOW_WINDOWS_ICON "${CMAKE_CURRENT_SOURCE_DIR}/src/apps/res/deskflow-plus.ico")
+endif()
 
 #Unset the vars used in the project call
 unset(DESKFLOW_VERSION_MAJOR)
@@ -111,7 +133,7 @@ unset(DESKFLOW_VERSION_MINOR)
 unset(DESKFLOW_VERSION_PATCH)
 unset(DESKFLOW_VERSION_TWEAK)
 
-message(STATUS "Building ${CMAKE_PROJECT_NAME}-${CMAKE_PROJECT_VERSION}")
+message(STATUS "Building ${CMAKE_PROJECT_PROPER_NAME}-${DESKFLOW_RELEASE_VERSION}")
 
 # Set lib versions
 set(REQUIRED_OPENSSL_VERSION 3.0)

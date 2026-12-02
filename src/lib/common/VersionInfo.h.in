@@ -9,6 +9,10 @@
 
 const auto kVersion = "@CMAKE_PROJECT_VERSION@";
 const auto kVersionGitSha = "@GIT_SHA_SHORT@";
+#ifdef _WIN32
+const auto kDisplayVersion = "@DESKFLOW_RELEASE_VERSION@";
+#else
 const auto kDisplayVersion = @CMAKE_PROJECT_VERSION_TWEAK@
                            ? "@CMAKE_PROJECT_VERSION@ (@GIT_SHA_SHORT@)"
                            : "@CMAKE_PROJECT_VERSION_MAJOR@.@CMAKE_PROJECT_VERSION_MINOR@.@CMAKE_PROJECT_VERSION_PATCH@";
+#endif

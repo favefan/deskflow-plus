@@ -11,7 +11,8 @@ const auto kAppName = "@CMAKE_PROJECT_PROPER_NAME@";
 const auto kAppId = "@CMAKE_PROJECT_NAME@";
 const auto kAppDescription = "@CMAKE_PROJECT_DESCRIPTION@";
 const auto kDaemonBinName = "@CMAKE_PROJECT_NAME@-daemon";
-const auto kDaemonIpcName = "@CMAKE_PROJECT_NAME@-daemon";
+const auto kDaemonIpcName = "@DESKFLOW_IPC_ID@-daemon";
+const auto kGuiInstanceName = "@DESKFLOW_IPC_ID@-gui";
 const auto kRevFqdnName = "@CMAKE_PROJECT_REV_FQDN@";
 
 const auto kCopyright = //
@@ -21,7 +22,7 @@ const auto kCopyright = //
     "Copyright (C) 2002-2009 Chris Schoeneman";
 
 const auto kCoreBinName = "@CORE_BINARY@";
-const auto kCoreIpcName = "@CMAKE_PROJECT_NAME@-core";
+const auto kCoreIpcName = "@DESKFLOW_IPC_ID@-core";
 
 const auto kServerGridHeight = 3;
 const auto kServerGridWidth = 5;
@@ -34,7 +35,8 @@ const auto kWindowsRuntimeMinor = @REQUIRED_MSVC_RUNTIME_MINOR@;
 // clang-format on
 
 constexpr auto kAppNameW = L"@CMAKE_PROJECT_PROPER_NAME@";
-constexpr auto kCloseEventName = L"Global\\@CMAKE_PROJECT_PROPER_NAME@Close";
-constexpr auto kSendSasEventName = L"Global\\@CMAKE_PROJECT_PROPER_NAME@SendSAS";
+constexpr auto kWindowsServiceName = L"@DESKFLOW_WINDOWS_ID@";
+constexpr auto kCloseEventName = L"Global\\@DESKFLOW_WINDOWS_ID@Close";
+constexpr auto kSendSasEventName = L"Global\\@DESKFLOW_WINDOWS_ID@SendSAS";
 
 #endif

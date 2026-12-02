@@ -3,4 +3,10 @@
 
 if(CPACK_GENERATOR MATCHES 7Z|ZIP)
   set(CPACK_PACKAGE_FILE_NAME ${CPACK_PACKAGE_FILE_NAME}-portable)
+elseif(CPACK_GENERATOR STREQUAL "WIX")
+  if("@DESKFLOW_WIX_VERSION@" STREQUAL "")
+    message(FATAL_ERROR "Reconfigure with the WiX executable available before building an MSI.")
+  endif()
+  set(CPACK_PACKAGE_VERSION "@DESKFLOW_WIX_VERSION@")
+  set(CPACK_WIX_PATCH_FILE "@CMAKE_CURRENT_BINARY_DIR@/wix-patch@DESKFLOW_WIX_PATCH_SUFFIX@.xml")
 endif()

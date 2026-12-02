@@ -129,8 +129,9 @@ MainWindow::MainWindow()
 
   // Setup the Instance Checking
   // In case of a previous crash remove first
-  QLocalServer::removeServer(m_guiSocketName);
-  m_guiDupeChecker->listen(m_guiSocketName);
+  const auto instanceName = QString::fromLatin1(kGuiInstanceName);
+  QLocalServer::removeServer(instanceName);
+  m_guiDupeChecker->listen(instanceName);
 
   createMenuBar();
   setupControls();
